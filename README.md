@@ -62,7 +62,7 @@ node scripts/apply-neon-schema.mjs
 node scripts/create-teacher.js
 ```
 
-The script applies the SQL in `supabase/migrations` to Neon: `checks`, `teachers`, `sessions`, and `check_rate_limits`.
+The script applies the SQL files in `supabase/migrations` in order: `checks`, then `teachers` and `sessions`, then `check_rate_limits`. It is safe to run again. It does not drop `teachers` or `sessions`, so an existing teacher account and its sessions stay in place.
 
 ## Data and privacy
 
