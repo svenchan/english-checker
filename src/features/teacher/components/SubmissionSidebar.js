@@ -25,7 +25,7 @@ function formatDate(value) {
 }
 
 function modeLabel(mode) {
-  return mode === CHECKER_MODES.TEST ? "テスト" : "練習";
+  return mode === CHECKER_MODES.TEST ? "タイムアタック" : "練習";
 }
 
 export function SubmissionSidebar({ checks, selectedId, onSelect }) {

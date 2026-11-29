@@ -21,7 +21,7 @@ Practice mode keeps the topic optional. Test mode assigns a topic, runs a 5-minu
 | Path | Purpose |
 |---|---|
 | `/` | Student checker (practice and test) |
-| `/login` | Teacher sign-in form |
+| `/login` | Teacher sign-in. A successful form post sets the session cookie and redirects to `/teacher` |
 | `/teacher` | Last 20 checks, filtered with `?mode=all\|practice\|test` |
 
 `/teacher` requires a valid `teacher_session` cookie. Middleware redirects everyone else to `/login`.
@@ -30,7 +30,7 @@ Practice mode keeps the topic optional. Test mode assigns a topic, runs a 5-minu
 |---|---|---|
 | `POST` | `/api/check` | Run a check and save it |
 | `GET` | `/api/auth/me` | `{ loggedIn: true \| false }` |
-| `POST` | `/api/auth/login` | Verify the teacher password and set the session cookie (7 days) |
+| `POST` | `/api/auth/login` | Verify the teacher password and set the session cookie (7 days). Form posts redirect to `/teacher`; JSON posts return `{ success: true }` for the header menu |
 | `POST` | `/api/auth/logout` | Delete the session and redirect to `/` |
 
 ## Development

@@ -5,6 +5,7 @@ import {
   findTeacherByUsername,
   setSessionCookie
 } from "@/lib/auth";
+import { loginResult } from "@/lib/loginResponse";
 
 async function readCredentials(request) {
   const contentType = request.headers.get("content-type") || "";
@@ -26,34 +27,38 @@ async function readCredentials(request) {
   };
 }
 
+function acceptsJson(request) {
+  const contentType = request.headers.get("content-type") || "";
+  return contentType.includes("application/json");
+}
+
+function toResponse(request, result) {
+  if (result.kind === "json") {
+    return NextResponse.json(result.body, { status: result.status });
+  }
+  return NextResponse.redirect(new URL(result.path, request.url), result.status);
+}
+
 export async function POST(request) {
+  const asJson = acceptsJson(request);
   const { username, password } = await readCredentials(request);
 
   if (!username || !password) {
-    return NextResponse.json(
-      { message: "Invalid credentials" },
-      { status: 401 }
-    );
+    return toResponse(request, loginResult({ asJson, ok: false }));
   }
 
   const teacher = await findTeacherByUsername(username);
   if (!teacher) {
-    return NextResponse.json(
-      { message: "Invalid credentials" },
-      { status: 401 }
-    );
+    return toResponse(request, loginResult({ asJson, ok: false }));
   }
 
   const passwordMatches = await bcrypt.compare(password, teacher.password_hash);
   if (!passwordMatches) {
-    return NextResponse.json(
-      { message: "Invalid credentials" },
-      { status: 401 }
-    );
+    return toResponse(request, loginResult({ asJson, ok: false }));
   }
 
   const sessionId = await createSession(teacher.id);
-  const response = NextResponse.json({ success: true });
+  const response = toResponse(request, loginResult({ asJson, ok: true }));
   setSessionCookie(response, sessionId);
   return response;
 }

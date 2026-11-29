@@ -10,7 +10,7 @@ import { CheckerReplay } from "./CheckerReplay";
 const FILTERS = [
   { id: "all", label: "すべて" },
   { id: CHECKER_MODES.PRACTICE, label: "練習" },
-  { id: CHECKER_MODES.TEST, label: "テスト" }
+  { id: CHECKER_MODES.TEST, label: "タイムアタック" }
 ];
 
 export function TeacherPageClient({
@@ -110,20 +110,18 @@ export function TeacherPageClient({
           </div>
         </aside>
 
-        <main className="flex-1 min-h-0 overflow-y-auto p-6">
-          <div className="max-w-4xl mx-auto">
-            {disabled || loadError ? (
-              <p className="text-sm text-gray-500 py-12 text-center">
-                {disabled
-                  ? "提出を表示できません。"
-                  : "提出を読み込めませんでした。"}
-              </p>
-            ) : checks.length === 0 ? (
-              <p className="text-sm text-gray-500 py-12 text-center">提出がまだありません。</p>
-            ) : (
-              <CheckerReplay check={selectedCheck} />
-            )}
-          </div>
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-white">
+          {disabled || loadError ? (
+            <p className="px-6 py-12 text-center text-sm text-gray-500">
+              {disabled
+                ? "提出を表示できません。"
+                : "提出を読み込めませんでした。"}
+            </p>
+          ) : checks.length === 0 ? (
+            <p className="px-6 py-12 text-center text-sm text-gray-500">提出がまだありません。</p>
+          ) : (
+            <CheckerReplay check={selectedCheck} />
+          )}
         </main>
       </div>
     </div>
