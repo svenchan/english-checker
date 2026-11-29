@@ -2,6 +2,10 @@ import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
+import {
+  SCHEMA_MIGRATIONS,
+  assertMigrationsDoNotDropAccounts
+} from "./schema-migrations.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
@@ -30,18 +34,15 @@ function loadEnvLocal() {
 
 loadEnvLocal();
 
+assertMigrationsDoNotDropAccounts(root);
+
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
   console.error("DATABASE_URL is not set (add it to .env.local)");
   process.exit(1);
 }
 
-const migrationPaths = [
-  "supabase/migrations/20260219_simplified_checks.sql",
-  "supabase/migrations/20260519_teacher_auth.sql",
-  "supabase/migrations/20260519_teacher_auth_rebuild.sql",
-  "supabase/migrations/20261105_check_rate_limits.sql"
-].map((rel) => resolve(root, rel));
+const migrationPaths = SCHEMA_MIGRATIONS.map((rel) => resolve(root, rel));
 
 const sql = postgres(databaseUrl, { max: 1 });
 
