@@ -24,7 +24,7 @@ Practice mode keeps the topic optional. Test mode assigns a topic, runs a 5-minu
 | `/login` | Teacher sign-in. A successful form post sets the session cookie and redirects to `/teacher` |
 | `/teacher` | Last 20 checks, filtered with `?mode=all\|practice\|test` |
 
-`/teacher` requires a valid `teacher_session` cookie. Middleware redirects everyone else to `/login`.
+`/teacher` requires a valid `teacher_session` cookie when `DATABASE_URL` is set. Anyone else is redirected to `/login`.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -53,7 +53,7 @@ Put these in `.env.local`:
 - `GROQ_API_KEY_11` — Groq API key used for every check
 - `DATABASE_URL` — Neon connection string
 
-Without `DATABASE_URL`, the checker can still return feedback, but saves fail and `/teacher` shows that the database is not configured. The rate limit fails open if its table is missing.
+Without `DATABASE_URL`, the checker can still return feedback, but saves fail and `/teacher` shows that the database is not configured. The rate limit fails open if its table is missing. The app connects only when a query runs, and keeps a pool of one connection. Use Neon’s pooled connection string.
 
 Apply the schema, then create a teacher. Set `USERNAME` and `PASSWORD` in `scripts/create-teacher.js`, run it once, and clear the plaintext password from the file afterward.
 
