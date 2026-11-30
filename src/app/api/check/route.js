@@ -20,6 +20,7 @@ import {
   tryConsumeCheckRateLimit
 } from "@/lib/checkRateLimit";
 import { parseRetryAfterSeconds } from "@/lib/retryAfter";
+import { tryReserveDailyCheck } from "@/lib/dailyCheckCap";
 
 // A check can wait in the process-local queue, call Groq, retry JSON
 // formatting, and then call the fallback model. That can run past 20 seconds.
@@ -38,6 +39,13 @@ function getGuestSession(req) {
     sessionId,
     shouldSetCookie: !sessionCookie
   };
+}
+
+function dailyCapResponse() {
+  return NextResponse.json(
+    { error: ERRORS.DAILY_CAP_REACHED },
+    { status: HTTP_STATUS.SERVICE_UNAVAILABLE }
+  );
 }
 
 function rateLimitedResponse(retryAfterSeconds) {
@@ -146,6 +154,14 @@ export async function POST(req) {
       const prompt = buildCheckPrompt(text, topicText, {
         includePrepFeedback: shouldIncludePrepFeedback
       });
+
+      // Validation, too_short, and the per-session limit returned above, so
+      // they do not take a daily slot. A Groq failure below keeps the slot.
+      const dailyCap = await tryReserveDailyCheck();
+      if (!dailyCap.allowed) {
+        await releaseAcquiredSlot(rateLimit);
+        return dailyCapResponse();
+      }
 
       let groqResult = null;
       try {
