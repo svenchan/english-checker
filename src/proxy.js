@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-const connectSrc = "'self' https://api.groq.com https://*.supabase.co https://*.supabase.in";
+const connectSrc = "'self' https://api.groq.com";
 const imgSrc = "'self' data: blob:";
 const fontSrc = "'self' data:";
 const baseDirectives = [
