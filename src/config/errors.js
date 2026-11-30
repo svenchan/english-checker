@@ -11,6 +11,7 @@ export const ERRORS = {
   GROQ_API_ERROR: 'チェックできませんでした。もう一度試してください。',
   SERVER_ERROR: 'チェックできませんでした。もう一度試してください。',
   RATE_LIMIT_EXCEEDED: '連続ではチェックできません。秒数が終わるまで待って、もう一度試してください。',
+  DAILY_CAP_REACHED: '本日のチェック上限に達しました。明日0時以降にもう一度試してください。',
 };
 
 export const HTTP_STATUS = {
@@ -20,4 +21,5 @@ export const HTTP_STATUS = {
   METHOD_NOT_ALLOWED: 405,
   RATE_LIMIT: 429,
   SERVER_ERROR: 500,
+  SERVICE_UNAVAILABLE: 503,
 };
