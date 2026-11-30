@@ -118,7 +118,8 @@ test("a successful JSON-format retry does not call the fallback", async () => {
   });
 
   assert.equal(result.ok, true);
-  assert.equal(result.usedFallback, undefined);
+  assert.equal(result.usedFallback, false);
+  assert.equal(result.model, GROQ_SETTINGS.model);
   assert.deepEqual(models, [GROQ_SETTINGS.model, GROQ_SETTINGS.model]);
 });
 
@@ -160,6 +161,7 @@ test("a Groq 429 does not call the fallback model", async () => {
   assert.equal(calls, 1);
   assert.equal(result.ok, false);
   assert.equal(result.rateLimited, true);
+  assert.equal(result.usedFallback, false);
   assert.equal(result.retryAfterSeconds, 4);
   assert.equal(JSON.stringify(result).includes("SECRET_LIMIT"), false);
 });
@@ -205,6 +207,56 @@ test("both models failing returns only the safe Japanese error", async () => {
   });
 
   assert.equal(calls, 2);
-  assert.deepEqual(result, { ok: false, publicError: ERRORS.SERVER_ERROR });
+  assert.deepEqual(result, {
+    ok: false,
+    publicError: ERRORS.SERVER_ERROR,
+    usedFallback: true
+  });
   assert.equal(JSON.stringify(result).includes("SECRET_BOTH"), false);
+});
+
+test("a success returns usage token counts and the model Groq reported", async () => {
+  const fetchImpl = async () =>
+    jsonResponse(200, {
+      model: "openai/gpt-oss-20b-20251112",
+      choices: [{ message: { content: JSON.stringify({ mistakes: [] }) } }],
+      usage: { prompt_tokens: 180, completion_tokens: 40, total_tokens: 220 }
+    });
+
+  const result = await fetchGroqFeedback({
+    apiKey: "same-key",
+    prompt: "TEXT_NOT_A_METRIC",
+    fetchImpl
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.usedFallback, false);
+  assert.equal(result.model, "openai/gpt-oss-20b-20251112");
+  assert.equal(result.promptTokens, 180);
+  assert.equal(result.completionTokens, 40);
+  assert.equal(Object.hasOwn(result, "totalTokens"), false);
+  assert.equal(JSON.stringify({
+    model: result.model,
+    promptTokens: result.promptTokens,
+    completionTokens: result.completionTokens
+  }).includes("TEXT_NOT_A_METRIC"), false);
+});
+
+test("missing usage is null and an unsafe response model is not kept", async () => {
+  const fetchImpl = async () =>
+    jsonResponse(200, {
+      model: "not a model id",
+      choices: [{ message: { content: JSON.stringify({ mistakes: [] }) } }]
+    });
+
+  const result = await fetchGroqFeedback({
+    apiKey: "same-key",
+    prompt: "student text",
+    fetchImpl
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.model, GROQ_SETTINGS.model);
+  assert.equal(result.promptTokens, null);
+  assert.equal(result.completionTokens, null);
 });
