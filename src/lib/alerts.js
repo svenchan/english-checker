@@ -214,6 +214,21 @@ export function jstTimestamp(now = new Date()) {
   return `${day}T${hh}:${mm}:${ss}+09:00`;
 }
 
+/** YYYY-MM-DD that is a real calendar day. Used as the alert_events day. */
+export function isIsoDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(5, 7));
+  const date = Number(value.slice(8, 10));
+  if (month < 1 || month > 12 || date < 1) return false;
+  const utc = new Date(Date.UTC(year, month - 1, date));
+  return (
+    utc.getUTCFullYear() === year &&
+    utc.getUTCMonth() === month - 1 &&
+    utc.getUTCDate() === date
+  );
+}
+
 /**
  * Issue body. Only the allowlisted operational fields are read.
  * Anything else on the object is ignored, including writing and secrets.
@@ -268,6 +283,13 @@ export function bearerTokenMatches(authorization, secret) {
     return false;
   }
   return timingSafeEqual(left, right);
+}
+
+/** Trimmed CRON_SECRET. Empty when unset, so callers can answer 503. */
+export function readCronSecret() {
+  const raw = process.env.CRON_SECRET;
+  if (typeof raw !== "string") return "";
+  return raw.trim();
 }
 
 export function alertResultJson(result) {
@@ -433,46 +455,10 @@ function missingTokenResult() {
 }
 
 /**
- * Claim today's slot, then open one issue. A conflict does not open another.
- * GitHub errors are returned, not thrown. Postgres 42P01 skips the alert.
+ * Insert one alert_events row. Empty means the slot was already taken.
+ * Postgres 42P01 is a skip, not a throw.
  */
-export async function emitAlert(input = {}, deps = {}) {
-  const source = input && typeof input === "object" ? input : {};
-  const type = sanitizeAlertType(source.type);
-  const alertKey = sanitizeAlertKey(source.alertKey ?? source.type, source.type);
-  if (!alertKey || type === "unknown") {
-    return { created: false, skippedReason: "invalid_alert" };
-  }
-
-  const token = alertGithubToken();
-  if (!token) return missingTokenResult();
-
-  const repo = alertGithubRepo();
-  if (!repo) {
-    console.error("ALERT_GITHUB_REPO is invalid; skipping alert");
-    return { created: false, skippedReason: "invalid_repo" };
-  }
-
-  const now = source.now instanceof Date ? source.now : new Date();
-  let day;
-  try {
-    day = jstCalendarDay(now);
-  } catch {
-    return { created: false, skippedReason: "invalid_alert" };
-  }
-
-  let sql;
-  try {
-    sql = await resolveSql(deps.sql);
-  } catch (error) {
-    logAlertFailure(error, "database");
-    return { created: false, skippedReason: "no_database" };
-  }
-  if (!sql) {
-    console.info("alert database is not configured; skipping alert");
-    return { created: false, skippedReason: "no_database" };
-  }
-
+async function claimAlertSlot(sql, alertKey, day) {
   let rows;
   try {
     rows = await sql`
@@ -484,29 +470,19 @@ export async function emitAlert(input = {}, deps = {}) {
   } catch (error) {
     if (isMissingAlertTable(error)) {
       console.error("alert_events is missing; skipping alert");
-      return { created: false, skippedReason: "missing_table" };
+      return { ok: false, skippedReason: "missing_table" };
     }
     logAlertFailure(error, "dedup");
-    return { created: false, skippedReason: "dedup_error" };
+    return { ok: false, skippedReason: "dedup_error" };
   }
 
   if (!Array.isArray(rows) || rows.length === 0) {
-    return { created: false, skippedReason: "duplicate" };
+    return { ok: false, skippedReason: "duplicate" };
   }
+  return { ok: true };
+}
 
-  const environment = source.environment ?? process.env.VERCEL_ENV;
-  const title = buildAlertIssueTitle({ type, now, environment });
-  const body = buildAlertIssueBody({
-    type,
-    now,
-    environment,
-    count: source.count,
-    cap: source.cap,
-    durationMs: source.durationMs,
-    model: source.model,
-    errorCode: source.errorCode
-  });
-
+async function publishAlertIssue({ sql, token, repo, fetchImpl, alertKey, day, title, body, logType }) {
   let opened;
   try {
     opened = await openGithubIssue({
@@ -514,7 +490,7 @@ export async function emitAlert(input = {}, deps = {}) {
       token,
       title,
       body,
-      fetchImpl: resolveFetch(deps.fetchImpl)
+      fetchImpl
     });
   } catch (error) {
     logAlertFailure(error, "github");
@@ -523,7 +499,9 @@ export async function emitAlert(input = {}, deps = {}) {
 
   if (!opened.ok) {
     const status = Number.isInteger(opened.status) ? opened.status : "error";
-    console.error("alert issue was not created", type, status);
+    const label =
+      typeof logType === "string" && /^[a-z0-9_]{1,32}$/.test(logType) ? logType : "alert";
+    console.error("alert issue was not created", label, status);
     return { created: false, skippedReason: "github_error" };
   }
 
@@ -542,6 +520,151 @@ export async function emitAlert(input = {}, deps = {}) {
   const result = { created: true };
   if (Number.isInteger(opened.issueNumber)) result.issueNumber = opened.issueNumber;
   return result;
+}
+
+function skipped(reason) {
+  return { created: false, skippedReason: reason };
+}
+
+/**
+ * Claim today's slot, then open one issue. A conflict does not open another.
+ * GitHub errors are returned, not thrown. Postgres 42P01 skips the alert.
+ */
+export async function emitAlert(input = {}, deps = {}) {
+  const source = input && typeof input === "object" ? input : {};
+  const type = sanitizeAlertType(source.type);
+  const alertKey = sanitizeAlertKey(source.alertKey ?? source.type, source.type);
+  if (!alertKey || type === "unknown") {
+    return skipped("invalid_alert");
+  }
+
+  const token = alertGithubToken();
+  if (!token) return missingTokenResult();
+
+  const repo = alertGithubRepo();
+  if (!repo) {
+    console.error("ALERT_GITHUB_REPO is invalid; skipping alert");
+    return skipped("invalid_repo");
+  }
+
+  const now = source.now instanceof Date ? source.now : new Date();
+  let day;
+  try {
+    day = jstCalendarDay(now);
+  } catch {
+    return skipped("invalid_alert");
+  }
+
+  let sql;
+  try {
+    sql = await resolveSql(deps.sql);
+  } catch (error) {
+    logAlertFailure(error, "database");
+    return skipped("no_database");
+  }
+  if (!sql) {
+    console.info("alert database is not configured; skipping alert");
+    return skipped("no_database");
+  }
+
+  const claimed = await claimAlertSlot(sql, alertKey, day);
+  if (!claimed.ok) return skipped(claimed.skippedReason);
+
+  const environment = source.environment ?? process.env.VERCEL_ENV;
+  const title = buildAlertIssueTitle({ type, now, environment });
+  const body = buildAlertIssueBody({
+    type,
+    now,
+    environment,
+    count: source.count,
+    cap: source.cap,
+    durationMs: source.durationMs,
+    model: source.model,
+    errorCode: source.errorCode
+  });
+
+  return publishAlertIssue({
+    sql,
+    token,
+    repo,
+    fetchImpl: resolveFetch(deps.fetchImpl),
+    alertKey,
+    day,
+    title,
+    body,
+    logType: type
+  });
+}
+
+export function digestAlertKey(force) {
+  if (force === true) return `digest:${randomUUID()}`;
+  return "digest";
+}
+
+function sanitizeDigestKey(value) {
+  if (value === "digest") return value;
+  if (typeof value === "string" && /^digest:[0-9a-f-]{36}$/.test(value)) return value;
+  return null;
+}
+
+function digestIssueText(value, max, allowNewlines) {
+  if (typeof value !== "string" || value.length === 0 || value.length > max) return null;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (allowNewlines && code === 10) continue;
+    if (code <= 31 || code === 127) return null;
+  }
+  return value;
+}
+
+/**
+ * Claim (alert_key, stats day) and open one digest issue.
+ * The title and body are already allowlisted by the caller.
+ * A missing token does not write alert_events. GitHub errors are not thrown.
+ */
+export async function emitDigestIssue(input = {}, deps = {}) {
+  const source = input && typeof input === "object" ? input : {};
+  const alertKey = sanitizeDigestKey(source.alertKey);
+  const day = isIsoDate(source.day) ? source.day : null;
+  const title = digestIssueText(source.title, 240, false);
+  const body = digestIssueText(source.body, 8000, true);
+  if (!alertKey || !day || !title || !body) return skipped("invalid_alert");
+
+  const token = alertGithubToken();
+  if (!token) return missingTokenResult();
+
+  const repo = alertGithubRepo();
+  if (!repo) {
+    console.error("ALERT_GITHUB_REPO is invalid; skipping alert");
+    return skipped("invalid_repo");
+  }
+
+  let sql;
+  try {
+    sql = await resolveSql(deps.sql);
+  } catch (error) {
+    logAlertFailure(error, "database");
+    return skipped("no_database");
+  }
+  if (!sql) {
+    console.info("alert database is not configured; skipping alert");
+    return skipped("no_database");
+  }
+
+  const claimed = await claimAlertSlot(sql, alertKey, day);
+  if (!claimed.ok) return skipped(claimed.skippedReason);
+
+  return publishAlertIssue({
+    sql,
+    token,
+    repo,
+    fetchImpl: resolveFetch(deps.fetchImpl),
+    alertKey,
+    day,
+    title,
+    body,
+    logType: "digest"
+  });
 }
 
 /**
