@@ -12,9 +12,12 @@ import { normalizeTopicText } from "@/lib/normalizeTopicText";
 import { CHECKER_MODES, TEST_MODE, buildTooShortFeedback } from "@/config/testMode";
 import { countEffectiveWords, countSentences } from "@/lib/wordCount";
 import {
+  CHECK_RATE_LIMIT_SECONDS,
   releaseCheckRateLimit,
+  retryAfterFromTimestamp,
   tryConsumeCheckRateLimit
 } from "@/lib/checkRateLimit";
+import { parseRetryAfterSeconds } from "@/lib/retryAfter";
 
 const CLASS11_API_KEY = process.env.GROQ_API_KEY_11;
 const GUEST_SESSION_COOKIE = "wc_session_id";
@@ -30,16 +33,26 @@ function getGuestSession(req) {
 }
 
 function rateLimitedResponse(retryAfterSeconds) {
+  const seconds = Math.max(1, Math.ceil(Number(retryAfterSeconds) || 1));
   return NextResponse.json(
     {
       error: ERRORS.RATE_LIMIT_EXCEEDED,
-      retryAfterSeconds
+      retryAfterSeconds: seconds
     },
     {
       status: HTTP_STATUS.RATE_LIMIT,
-      headers: { "Retry-After": String(retryAfterSeconds) }
+      headers: { "Retry-After": String(seconds) }
     }
   );
+}
+
+function groqRateLimitedResponse(groqResponse) {
+  const retryAfterSeconds = parseRetryAfterSeconds(
+    groqResponse?.headers?.get?.("retry-after"),
+    Date.now(),
+    CHECK_RATE_LIMIT_SECONDS
+  );
+  return rateLimitedResponse(retryAfterSeconds);
 }
 
 async function releaseAcquiredSlot(slot) {
@@ -116,6 +129,7 @@ export async function POST(req) {
         );
       }
 
+      const consumedAtMs = Date.now();
       const rateLimit = await tryConsumeCheckRateLimit(sessionInfo.sessionId);
       if (rateLimit.limited) {
         return rateLimitedResponse(rateLimit.retryAfterSeconds);
@@ -167,21 +181,23 @@ export async function POST(req) {
           if (/failed\s*_?generation/i.test(msg) || /Failed to generate JSON/i.test(msg)) {
             groqResponse = await callGroq({ useJsonResponseFormat: false });
           } else {
+            console.error("Groq check failed:", groqResponse.status, msg);
             if (groqResponse.status === 429) {
               await releaseAcquiredSlot(rateLimit);
-              return NextResponse.json({ error: ERRORS.RATE_LIMIT_EXCEEDED }, { status: HTTP_STATUS.RATE_LIMIT });
+              return groqRateLimitedResponse(groqResponse);
             }
-            throw new Error(msg || ERRORS.GROQ_API_ERROR);
+            throw new Error(ERRORS.GROQ_API_ERROR);
           }
         }
 
         if (!groqResponse.ok) {
           const errorData = await groqResponse.json().catch(() => ({}));
+          console.error("Groq check failed:", groqResponse.status, errorData?.error?.message || "");
           if (groqResponse.status === 429) {
             await releaseAcquiredSlot(rateLimit);
-            return NextResponse.json({ error: ERRORS.RATE_LIMIT_EXCEEDED }, { status: HTTP_STATUS.RATE_LIMIT });
+            return groqRateLimitedResponse(groqResponse);
           }
-          throw new Error(errorData.error?.message || ERRORS.GROQ_API_ERROR);
+          throw new Error(ERRORS.GROQ_API_ERROR);
         }
 
         const data = await groqResponse.json();
@@ -223,13 +239,15 @@ export async function POST(req) {
           feedback: parsedFeedback
         });
 
-        return NextResponse.json(
-          {
-            submissionId: checkId,
-            feedback: parsedFeedback
-          },
-          { status: HTTP_STATUS.OK }
-        );
+        const responseBody = {
+          submissionId: checkId,
+          feedback: parsedFeedback
+        };
+        if (rateLimit.acquired) {
+          responseBody.retryAfterSeconds = retryAfterFromTimestamp(consumedAtMs);
+        }
+
+        return NextResponse.json(responseBody, { status: HTTP_STATUS.OK });
       } catch (error) {
         await releaseAcquiredSlot(rateLimit);
         await saveCheck({
@@ -248,7 +266,7 @@ export async function POST(req) {
   } catch (error) {
     console.error("Error:", error);
     const res = NextResponse.json(
-      { error: ERRORS.SERVER_ERROR, details: error.message },
+      { error: ERRORS.SERVER_ERROR },
       { status: HTTP_STATUS.SERVER_ERROR }
     );
     attachGuestCookie(res, sessionInfo);

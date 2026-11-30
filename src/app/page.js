@@ -20,6 +20,8 @@ export default function Page() {
     setStudentText,
     isChecking,
     feedback,
+    checkError,
+    cooldown,
     checkWriting,
     reset
   } = useChecker();
@@ -101,7 +103,7 @@ export default function Page() {
       }
 
       try {
-        await checkWriting({
+        const result = await checkWriting({
           topicText: testSession.topic,
           mode: CHECKER_MODES.TEST,
           metadata: {
@@ -109,7 +111,7 @@ export default function Page() {
             testSessionId: testSession.id
           }
         });
-        markSubmitted();
+        if (result) markSubmitted();
       } catch (error) {
         console.error("テストモードの提出に失敗しました", error);
       }
@@ -181,6 +183,8 @@ export default function Page() {
               onChange={setStudentText}
               onCheck={handleCheck}
               isChecking={isChecking}
+              cooldown={cooldown}
+              checkError={checkError}
               isDisabled={!!feedback}
               feedback={feedback}
               onReset={handleReset}

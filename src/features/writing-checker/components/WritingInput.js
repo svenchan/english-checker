@@ -7,7 +7,7 @@ import { Icons } from "@/shared/components/ui/Icons";
 import { Tooltip } from "@/shared/components/ui/Tooltip";
 import { CHECKER_MODES, TEST_MODE } from "@/config/testMode";
 import { countEffectiveWords } from "@/lib/wordCount";
-import { COOLDOWN_SECONDS, MAX_CHAR_COUNT } from "../constants";
+import { MAX_CHAR_COUNT } from "../constants";
 import { TopicPicker } from "./TopicPicker";
 import { deriveTopicText, removeTopicState, setTopicEnabled } from "../lib/topicState";
 import { HighlightedText } from "./HighlightedText";
@@ -23,6 +23,8 @@ export function WritingInput({
   onChange,
   onCheck,
   isChecking,
+  cooldown = 0,
+  checkError = "",
   isDisabled,
   feedback,
   onReset,
@@ -34,7 +36,6 @@ export function WritingInput({
   mistakeHighlight = null,
   surfaceRef = null
 }) {
-  const [cooldown, setCooldown] = useState(0);
   const [inputWarning, setInputWarning] = useState("");
   const [topicRevealActive, setTopicRevealActive] = useState(false);
   const isTestMode = mode === CHECKER_MODES.TEST;
@@ -42,16 +43,6 @@ export function WritingInput({
   const wordCount = useMemo(() => countEffectiveWords(text), [text]);
   const formattedTimer = useMemo(() => formatTimer(remainingMs), [remainingMs]);
   const timerButtonDisabled = isChecking || isDisabled || hasTestStarted || !testSession;
-
-  useEffect(() => {
-    let interval;
-    if (cooldown > 0) {
-      interval = setInterval(() => {
-        setCooldown((prev) => prev - 1);
-      }, 1000);
-    }
-    return () => clearInterval(interval);
-  }, [cooldown]);
 
   useEffect(() => {
     if (hasTestStarted) {
@@ -72,7 +63,6 @@ export function WritingInput({
     }
 
     onCheck();
-    setCooldown(COOLDOWN_SECONDS);
   };
 
   const handleTextChange = (newText) => {
@@ -238,6 +228,8 @@ export function WritingInput({
             {inputWarning}
           </p>
         )}
+
+        <CheckStatusMessage message={checkError} className="shrink-0 px-4 pb-2" />
 
         <div className="relative flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-white bg-white px-4 py-3">
           <span className={`rounded-full border bg-white px-3 py-1.5 text-sm font-medium shadow-sm ${countChipClass}`}>
@@ -408,6 +400,8 @@ export function WritingInput({
         </p>
       )}
 
+      <CheckStatusMessage message={checkError} className="mt-3" />
+
       <div className="mt-4 flex items-center justify-end">
         <button
           onClick={handlePrimaryClick}
@@ -442,6 +436,15 @@ export function WritingInput({
         </button>
       </div>
     </div>
+  );
+}
+
+function CheckStatusMessage({ message, className = "" }) {
+  if (!message) return null;
+  return (
+    <p className={`text-sm font-medium text-amber-800 ${className}`} role="alert">
+      {message}
+    </p>
   );
 }
 
