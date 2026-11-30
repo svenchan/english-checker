@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import { HTTP_STATUS } from "@/config/errors";
-import { alertResultJson, bearerTokenMatches, emitAlert, testAlertKey } from "@/lib/alerts";
-
-function cronSecret() {
-  const raw = process.env.CRON_SECRET;
-  if (typeof raw !== "string") return "";
-  return raw.trim();
-}
+import {
+  alertResultJson,
+  bearerTokenMatches,
+  emitAlert,
+  readCronSecret,
+  testAlertKey
+} from "@/lib/alerts";
 
 /**
  * Opens one test_alert through the same dedup and GitHub path as a real alert.
@@ -14,7 +14,7 @@ function cronSecret() {
  * The response is only created, issue_number, and skipped_reason.
  */
 async function handle(req) {
-  const secret = cronSecret();
+  const secret = readCronSecret();
   if (!secret) {
     return NextResponse.json(
       { created: false, skipped_reason: "missing_cron_secret" },
