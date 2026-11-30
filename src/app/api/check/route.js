@@ -188,6 +188,12 @@ export async function POST(req) {
               )
             );
           }
+          if (groqResult.spendLimited) {
+            return NextResponse.json(
+              { error: ERRORS.SPEND_LIMIT_REACHED },
+              { status: HTTP_STATUS.SERVICE_UNAVAILABLE }
+            );
+          }
           return NextResponse.json(
             { error: groqResult.publicError || ERRORS.SERVER_ERROR },
             { status: HTTP_STATUS.SERVER_ERROR }
