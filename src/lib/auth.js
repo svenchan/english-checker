@@ -39,7 +39,7 @@ export async function getSession(request) {
   if (request) {
     sessionId = request.cookies.get(SESSION_COOKIE)?.value;
   } else {
-    const cookieStore = cookies();
+    const cookieStore = await cookies();
     sessionId = cookieStore.get(SESSION_COOKIE)?.value;
   }
 
