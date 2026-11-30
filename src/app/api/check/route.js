@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { enqueue } from "./queue";
-import { buildCheckPrompt, GROQ_SETTINGS, SYSTEM_MESSAGE } from "@/config/prompts";
+import { fetchGroqFeedback } from "./groqFeedback";
+import { buildCheckPrompt } from "@/config/prompts";
 import { ERRORS, HTTP_STATUS } from "@/config/errors";
 import { validateAndFixResponse } from "@/lib/validators";
 import { applyFeedbackPolicy } from "@/lib/applyFeedbackPolicy";
@@ -15,6 +16,12 @@ import {
   releaseCheckRateLimit,
   tryConsumeCheckRateLimit
 } from "@/lib/checkRateLimit";
+
+// A check can wait in the process-local queue, call Groq, retry JSON
+// formatting, and then call the fallback model. That can run past 20 seconds.
+// 300 seconds is the Fluid Compute default and the Hobby plan maximum, and
+// a value set here overrides a shorter project setting.
+export const maxDuration = 300;
 
 const CLASS11_API_KEY = process.env.GROQ_API_KEY_11;
 const GUEST_SESSION_COOKIE = "wc_session_id";
@@ -126,85 +133,33 @@ export async function POST(req) {
       });
 
       try {
-        const apiKey = CLASS11_API_KEY;
+        const groqResult = await fetchGroqFeedback({
+          apiKey: CLASS11_API_KEY,
+          prompt
+        });
 
-        async function callGroq(options = { useJsonResponseFormat: true }) {
-          const requestBody = {
-            model: GROQ_SETTINGS.model,
-            messages: [
-              { role: "system", content: SYSTEM_MESSAGE },
-              { role: "user", content: prompt }
-            ],
-            temperature: GROQ_SETTINGS.temperature,
-            max_tokens: GROQ_SETTINGS.max_tokens,
-            // gpt-oss defaults to "medium" if omitted; GROQ_SETTINGS.reasoning_effort is "low".
-            reasoning_effort: GROQ_SETTINGS.reasoning_effort
-          };
-
-          if (GROQ_SETTINGS.seed != null) {
-            requestBody.seed = GROQ_SETTINGS.seed;
-          }
-
-          if (options.useJsonResponseFormat) {
-            requestBody.response_format = GROQ_SETTINGS.response_format;
-          }
-
-          return fetch("https://api.groq.com/openai/v1/chat/completions", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${apiKey}`
-            },
-            body: JSON.stringify(requestBody)
+        if (!groqResult.ok) {
+          await releaseAcquiredSlot(rateLimit);
+          await saveCheck({
+            studentText: text,
+            topicText,
+            mode: requestedMode,
+            status: "error",
+            feedback: { status: "error", mode: requestedMode, topicText: topicText || null }
           });
-        }
-
-        let groqResponse = await callGroq({ useJsonResponseFormat: true });
-
-        if (!groqResponse.ok) {
-          const errFirst = await groqResponse.json().catch(() => ({}));
-          const msg = errFirst?.error?.message || "";
-          if (/failed\s*_?generation/i.test(msg) || /Failed to generate JSON/i.test(msg)) {
-            groqResponse = await callGroq({ useJsonResponseFormat: false });
-          } else {
-            if (groqResponse.status === 429) {
-              await releaseAcquiredSlot(rateLimit);
-              return NextResponse.json({ error: ERRORS.RATE_LIMIT_EXCEEDED }, { status: HTTP_STATUS.RATE_LIMIT });
-            }
-            throw new Error(msg || ERRORS.GROQ_API_ERROR);
+          if (groqResult.rateLimited) {
+            return NextResponse.json(
+              { error: ERRORS.RATE_LIMIT_EXCEEDED },
+              { status: HTTP_STATUS.RATE_LIMIT }
+            );
           }
+          return NextResponse.json(
+            { error: groqResult.publicError || ERRORS.SERVER_ERROR },
+            { status: HTTP_STATUS.SERVER_ERROR }
+          );
         }
 
-        if (!groqResponse.ok) {
-          const errorData = await groqResponse.json().catch(() => ({}));
-          if (groqResponse.status === 429) {
-            await releaseAcquiredSlot(rateLimit);
-            return NextResponse.json({ error: ERRORS.RATE_LIMIT_EXCEEDED }, { status: HTTP_STATUS.RATE_LIMIT });
-          }
-          throw new Error(errorData.error?.message || ERRORS.GROQ_API_ERROR);
-        }
-
-        const data = await groqResponse.json();
-        let responseText = data.choices?.[0]?.message?.content || "";
-
-        if (typeof responseText === "string") {
-          responseText = responseText.replace(/```json\n?/gi, "").replace(/```\n?/g, "").trim();
-        }
-
-        let parsedFeedback;
-        try {
-          parsedFeedback = JSON.parse(responseText);
-        } catch (_) {
-          const first = responseText.indexOf("{");
-          const last = responseText.lastIndexOf("}");
-          if (first !== -1 && last !== -1 && last > first) {
-            const candidate = responseText.slice(first, last + 1);
-            parsedFeedback = JSON.parse(candidate);
-          } else {
-            throw new Error(ERRORS.GROQ_API_ERROR);
-          }
-        }
-        parsedFeedback = validateAndFixResponse(parsedFeedback, {
+        let parsedFeedback = validateAndFixResponse(groqResult.parsed, {
           expectTopicFeedback: shouldIncludePrepFeedback
         });
         parsedFeedback.mode = requestedMode;
@@ -248,7 +203,7 @@ export async function POST(req) {
   } catch (error) {
     console.error("Error:", error);
     const res = NextResponse.json(
-      { error: ERRORS.SERVER_ERROR, details: error.message },
+      { error: ERRORS.SERVER_ERROR },
       { status: HTTP_STATUS.SERVER_ERROR }
     );
     attachGuestCookie(res, sessionInfo);
