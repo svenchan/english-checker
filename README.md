@@ -48,6 +48,8 @@ npm run dev
 
 Preview and load tests use a separate database. See [Preview test database](docs/preview-test-database.md).
 
+Daily check counts, latency, token totals, and an estimated Groq cost are SQL queries in [Usage queries](docs/usage-queries.md). Run them on the Preview branch or with a read-only role. They do not select student writing.
+
 ### Environment
 
 Put these in `.env.local`:
