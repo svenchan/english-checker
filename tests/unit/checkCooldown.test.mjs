@@ -123,6 +123,32 @@ test("unknown error text is replaced with the retry message", () => {
   assert.equal(studentFacingMessage(400, { error: ERRORS.NO_TEXT }), ERRORS.NO_TEXT);
 });
 
+test("a spend-limit response shows the Japanese message and does not start a cooldown", () => {
+  const failure = interpretCheckFailure(
+    {
+      status: 503,
+      message: "blocked_api_access SECRET_SPEND",
+      payload: {
+        error: ERRORS.SPEND_LIMIT_REACHED,
+        details: "SECRET_SPEND",
+        code: "blocked_api_access"
+      }
+    },
+    50_000
+  );
+
+  assert.equal(failure.rateLimited, false);
+  assert.equal(failure.cooldownUntil, null);
+  assert.equal(failure.remainingSeconds, 0);
+  assert.equal(failure.message, ERRORS.SPEND_LIMIT_REACHED);
+  assert.equal(JSON.stringify(failure).includes("SECRET_SPEND"), false);
+  assert.equal(JSON.stringify(failure).includes("blocked_api_access"), false);
+  assert.equal(
+    studentFacingMessage(503, { error: "blocked_api_access SECRET_SPEND" }),
+    ERRORS.SERVER_ERROR
+  );
+});
+
 test("parseCooldownSnapshot keeps a stored deadline and drops an expired one", () => {
   const now = 20_000;
   const active = parseCooldownSnapshot(

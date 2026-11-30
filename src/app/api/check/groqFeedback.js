@@ -10,6 +10,12 @@ export const GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/co
 // gpt-oss-20b outage can still return feedback the existing validator accepts.
 export const FALLBACK_GROQ_MODEL = "llama-3.3-70b-versatile";
 
+// Groq spend limits: HTTP 400 and error.code "blocked_api_access".
+// https://console.groq.com/docs/spend-limits
+// The limit is organisation-wide, so the fallback model is blocked too.
+export const GROQ_SPEND_LIMIT_CODE = "blocked_api_access";
+export const GROQ_SPEND_LIMIT_LOG = "Groq spend limit reached; blocked_api_access";
+
 const JSON_FORMAT_FAILURE = /failed\s*_?generation|failed to generate json/i;
 
 function isGptOss(model) {
@@ -52,9 +58,18 @@ function retryAfterSecondsFromHeader(response) {
   );
 }
 
-async function readErrorMessage(response) {
+async function readGroqError(response) {
   const data = await response.json().catch(() => ({}));
-  return typeof data?.error?.message === "string" ? data.error.message : "";
+  const error = data?.error;
+  if (!error || typeof error !== "object") return { message: "", code: "" };
+  return {
+    message: typeof error.message === "string" ? error.message : "",
+    code: typeof error.code === "string" ? error.code : ""
+  };
+}
+
+function isSpendLimitBlocked(status, groqError) {
+  return status === 400 && groqError.code === GROQ_SPEND_LIMIT_CODE;
 }
 
 function usageFrom(data) {
@@ -125,17 +140,25 @@ async function attemptModel(args) {
   if (!response) return { failed: true, transport: true };
 
   if (!response.ok) {
-    const message = await readErrorMessage(response);
-    console.error("Groq model failed:", args.model, response.status, message);
+    const groqError = await readGroqError(response);
+    if (isSpendLimitBlocked(response.status, groqError)) {
+      console.error(GROQ_SPEND_LIMIT_LOG);
+      return { failed: true, spendLimited: true };
+    }
+    console.error("Groq model failed:", args.model, response.status, groqError.message);
     if (response.status === 429) {
       return { rateLimited: true, retryAfterSeconds: retryAfterSecondsFromHeader(response) };
     }
-    if (JSON_FORMAT_FAILURE.test(message)) {
+    if (JSON_FORMAT_FAILURE.test(groqError.message)) {
       response = await postModel({ ...args, useJsonResponseFormat: false });
       if (!response) return { failed: true, failedAfterJsonRetry: true };
       if (!response.ok) {
-        const retryMessage = await readErrorMessage(response);
-        console.error("Groq JSON retry failed:", args.model, response.status, retryMessage);
+        const retryError = await readGroqError(response);
+        if (isSpendLimitBlocked(response.status, retryError)) {
+          console.error(GROQ_SPEND_LIMIT_LOG);
+          return { failed: true, spendLimited: true };
+        }
+        console.error("Groq JSON retry failed:", args.model, response.status, retryError.message);
         if (response.status === 429) {
           return { rateLimited: true, retryAfterSeconds: retryAfterSecondsFromHeader(response) };
         }
@@ -160,10 +183,21 @@ async function attemptModel(args) {
   };
 }
 
+function spendLimitResult(usedFallback) {
+  return {
+    ok: false,
+    spendLimited: true,
+    publicError: ERRORS.SPEND_LIMIT_REACHED,
+    usedFallback
+  };
+}
+
 /**
  * Ask the primary Groq model for JSON feedback. On a 5xx, model outage,
  * transport error, or a failed JSON-format retry, try the fallback model
  * on the same API key. A 429 is returned as-is so we do not add load.
+ * HTTP 400 blocked_api_access is the organisation spend limit. Every key is
+ * blocked, so the fallback model is not called.
  */
 export async function fetchGroqFeedback({
   apiKey,
@@ -194,6 +228,7 @@ export async function fetchGroqFeedback({
       usedFallback: false
     };
   }
+  if (primary.spendLimited) return spendLimitResult(false);
 
   const fallback = await attemptModel({ ...shared, model: fallbackModel });
   if (fallback.ok) {
@@ -215,6 +250,7 @@ export async function fetchGroqFeedback({
       usedFallback: true
     };
   }
+  if (fallback.spendLimited) return spendLimitResult(true);
 
   return { ok: false, publicError: ERRORS.SERVER_ERROR, usedFallback: true };
 }
