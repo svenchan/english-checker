@@ -51,7 +51,7 @@ test("check metrics columns are added without rewriting existing rows", () => {
 
 test("daily check counts are created only when the table is missing", () => {
   const rel = "supabase/migrations/20261130_daily_check_counts.sql";
-  assert.equal(SCHEMA_MIGRATIONS.at(-1), rel);
+  assert.equal(SCHEMA_MIGRATIONS.includes(rel), true);
   const sql = readFileSync(resolve(root, rel), "utf8");
   const lowered = sql.toLowerCase();
   assert.match(lowered, /create table if not exists public\.daily_check_counts/);
@@ -62,6 +62,27 @@ test("daily check counts are created only when the table is missing", () => {
   assert.equal(sqlDropsTable(sql, "teachers"), false);
   assert.equal(sqlDropsTable(sql, "sessions"), false);
   assert.equal(sqlDropsTable(sql, "daily_check_counts"), false);
+});
+
+test("alert events are created only when the table is missing", () => {
+  const rel = "supabase/migrations/20261130_alert_events.sql";
+  const daily = "supabase/migrations/20261130_daily_check_counts.sql";
+  assert.equal(SCHEMA_MIGRATIONS.at(-1), rel);
+  assert.ok(SCHEMA_MIGRATIONS.indexOf(rel) > SCHEMA_MIGRATIONS.indexOf(daily));
+  const sql = readFileSync(resolve(root, rel), "utf8");
+  const lowered = sql.toLowerCase();
+  assert.match(lowered, /create table if not exists public\.alert_events/);
+  assert.match(lowered, /alert_key\s+text\s+not null/);
+  assert.match(lowered, /day\s+date\s+not null/);
+  assert.match(lowered, /created_at\s+timestamptz\s+not null\s+default\s+now\(\)/);
+  assert.match(lowered, /issue_number\s+integer\s+null/);
+  assert.match(lowered, /primary key\s*\(\s*alert_key\s*,\s*day\s*\)/);
+  assert.equal(/\bdrop\s+table\b/.test(lowered), false);
+  assert.equal(sqlDropsTable(sql, "checks"), false);
+  assert.equal(sqlDropsTable(sql, "teachers"), false);
+  assert.equal(sqlDropsTable(sql, "sessions"), false);
+  assert.equal(sqlDropsTable(sql, "daily_check_counts"), false);
+  assert.equal(sqlDropsTable(sql, "alert_events"), false);
 });
 
 test("the old writing_submissions test-mode migration is not applied", () => {
