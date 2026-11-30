@@ -33,6 +33,7 @@ Practice mode keeps the topic optional. Test mode assigns a topic, runs a 5-minu
 | `POST` | `/api/auth/login` | Verify the teacher password and set the session cookie (7 days). Form posts redirect to `/teacher`; JSON posts return `{ success: true }` for the header menu |
 | `POST` | `/api/auth/logout` | Delete the session and redirect to `/` |
 | `GET`, `POST` | `/api/alerts/test` | Open a test alert. Requires `Authorization: Bearer` with `CRON_SECRET`. See [Operational alerts](docs/alerts.md) |
+| `GET` | `/api/alerts/digest` | Daily digest of yesterday's counts. Vercel Cron calls it at 23:00 UTC. Same bearer. See [Operational alerts](docs/alerts.md) |
 
 ## Development
 
@@ -51,7 +52,7 @@ Preview and load tests use a separate database. See [Preview test database](docs
 
 Daily check counts, latency, token totals, and an estimated Groq cost are SQL queries in [Usage queries](docs/usage-queries.md). Run them on the Preview branch or with a read-only role. They do not select student writing.
 
-Operational alerts open a GitHub issue when a check errors, the fallback model is used, a check takes 20 seconds or longer, the daily cap reaches 80% or 100%, or Groq returns `blocked_api_access`. See [Operational alerts](docs/alerts.md).
+Operational alerts open a GitHub issue when a check errors, the fallback model is used, a check takes 20 seconds or longer, the daily cap reaches 80% or 100%, or Groq returns `blocked_api_access`. A daily digest posts one issue for the previous Japan day when those counts, or a gap between reserved slots and saved checks, look wrong. See [Operational alerts](docs/alerts.md).
 
 ### Environment
 
@@ -77,7 +78,7 @@ The script applies the SQL files in `supabase/migrations` in order: `checks`, th
 
 Students use the checker with no account. The app stores anonymous writing, AI feedback, mode, status, and timestamps. It also stores non-personal check metrics: duration, a model id, a fallback flag, and token counts. It does not store names, student IDs, or other identifying fields. The guest cookie is only a rate-limit key.
 
-Operational alerts, described in [Operational alerts](docs/alerts.md), may record the alert type, time, environment, counts, durations, a model id, the cap, and a short error code. They do not include the writing, the topic, the feedback, or any secret.
+Operational alerts, described in [Operational alerts](docs/alerts.md), may record the alert type, time, environment, counts, durations, a model id, the cap, and a short error code. The daily digest records the same kind of counts for one day. They do not include the writing, the topic, the feedback, or any secret.
 
 Submitted text is sent to Groq in the United States for grammar analysis. Zero Data Retention is enabled: Groq processes the text in memory and does not store prompts or responses.
 
