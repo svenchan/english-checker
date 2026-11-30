@@ -9,7 +9,7 @@ The app is a Next.js 16 App Router project, deployed on Vercel. Node.js 20.9 or 
 1. The home page sends `POST /api/check` with the text, an optional topic, and a mode (`practice` or `test`).
 2. The server strips HTML, enforces a 400-character limit, and counts effective words and sentences. Loanwords such as `sushi` and mid-sentence capitalized words are left out of the word count. The word `I` always counts.
 3. Test writing under 15 words skips the model. It is saved as `too_short` and shown as unscored.
-4. Otherwise the guest cookie `wc_session_id` is limited to one model check every 60 seconds. Requests then pass through an in-memory queue with a 300 ms gap.
+4. Otherwise the guest cookie `wc_session_id` is limited to one model check every 60 seconds. Requests then pass through an in-memory queue with a cap of 8 in-flight checks. The cap is local to one server process and is not shared across Vercel instances.
 5. Groq (`openai/gpt-oss-20b`, key `GROQ_API_KEY_11`) returns mistakes. The server then flags a lowercase sentence start (`文のはじめは大文字にする。she → She`), a lowercase `i`, `i'm`, `i'll`, `i've`, or `i'd` (`私を表す"I"は大文字で書く。i'll → I'll`), and a missing `.` `?` `!` at the end of the writing (`文の最後には . か ? か ! をつける。kind → kind.`). It also removes a space before `,` `.` `?` or `!` (`コンマの前に空白はいらない。cats , → cats,`, `ピリオドの前に空白はいらない。cats . → cats.`, `? や ! の前に空白はいらない。really ? → really?`) and inserts a missing space after one when the next word is glued on (`コンマの後には空白を入れる。cats,dogs → cats, dogs`, `. や ? や ! の後には空白を入れる。cats.She → cats. She`). Both problems on one mark are a single mistake (`コンマの前の空白を消して、後に空白を入れる。cats ,dogs → cats, dogs`). A period between single letters (`U.S.`, `i.e.`) does not gain a space, but `Mr.Tanaka` and `U.S.army` do, and a run of spaced dots is one mistake. A word glued to a real sentence end is still capitalized (`cats.she`). A title such as `Mr.` or a single initial does not start a sentence, a sentence that starts with `i` is only the spelling mistake, and earlier sentences are not checked for a missing stop. A model spelling mistake keeps its span, and the server replaces the explanation with `つづりが間違っている。freind → friend`. The prompt still asks the model to flag that spacing, along with a missing mid-sentence `.` or `,`. An exact copy of a server spacing or sentence-start edit is dropped so the server message is the one shown. Grammar and vocabulary explanations stay the model's. When a topic is present and the writing has at least 25 words and 3 sentences, it also returns PREP topic feedback (point, reason, evidence, summary).
 6. The server scores the result from the mistake list, starting at 100 and clamping to 0–100. A mistake with a known code uses that code's weight: spelling, first-person `i`, sentence-start capitalization, a missing final stop, and punctuation spacing cost 5; grammar and vocabulary cost 10. A mistake with no code keeps the previous rule: spelling costs 5 and every other type costs 10. The PREP checklist does not change the score.
 7. The check is inserted into `checks` and returned as `{ submissionId, feedback }`.
@@ -45,6 +45,8 @@ npm run dev
 - `npm run build` — lint, then production build
 - `npm start` — production server
 - `npm test` — unit tests with Node's built-in test runner
+
+Preview and load tests use a separate database. See [Preview test database](docs/preview-test-database.md).
 
 ### Environment
 
