@@ -1,6 +1,7 @@
 import { ERRORS } from "../../../config/errors.js";
 import { GROQ_SETTINGS, SYSTEM_MESSAGE } from "../../../config/prompts.js";
 import { CHECK_RATE_LIMIT_SECONDS } from "../../../lib/checkRateLimit.js";
+import { metricModel, metricTokenCount } from "../../../lib/checkMetrics.js";
 import { parseRetryAfterSeconds } from "../../../lib/retryAfter.js";
 
 export const GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions";
@@ -54,6 +55,25 @@ function retryAfterSecondsFromHeader(response) {
 async function readErrorMessage(response) {
   const data = await response.json().catch(() => ({}));
   return typeof data?.error?.message === "string" ? data.error.message : "";
+}
+
+function usageFrom(data) {
+  const usage = data?.usage;
+  if (!usage || typeof usage !== "object") {
+    return { promptTokens: null, completionTokens: null };
+  }
+  return {
+    promptTokens: metricTokenCount(usage.prompt_tokens),
+    completionTokens: metricTokenCount(usage.completion_tokens)
+  };
+}
+
+function answeredModel(requested, data) {
+  const asked = metricModel(requested);
+  const reported = metricModel(data?.model);
+  if (!asked) return null;
+  if (reported === asked || (reported && reported.startsWith(`${asked}-`))) return reported;
+  return asked;
 }
 
 function parseModelContent(data) {
@@ -132,7 +152,12 @@ async function attemptModel(args) {
     console.error("Groq model returned unreadable JSON:", args.model);
     return { failed: true, invalidJson: true };
   }
-  return { ok: true, parsed };
+  return {
+    ok: true,
+    parsed,
+    model: answeredModel(args.model, data),
+    ...usageFrom(data)
+  };
 }
 
 /**
@@ -151,12 +176,22 @@ export async function fetchGroqFeedback({
 } = {}) {
   const shared = { fetchImpl, apiKey, prompt, settings, systemMessage };
   const primary = await attemptModel({ ...shared, model: primaryModel });
-  if (primary.ok) return { ok: true, parsed: primary.parsed, model: primaryModel };
+  if (primary.ok) {
+    return {
+      ok: true,
+      parsed: primary.parsed,
+      model: primary.model,
+      usedFallback: false,
+      promptTokens: primary.promptTokens,
+      completionTokens: primary.completionTokens
+    };
+  }
   if (primary.rateLimited) {
     return {
       ok: false,
       rateLimited: true,
-      retryAfterSeconds: primary.retryAfterSeconds
+      retryAfterSeconds: primary.retryAfterSeconds,
+      usedFallback: false
     };
   }
 
@@ -166,17 +201,20 @@ export async function fetchGroqFeedback({
     return {
       ok: true,
       parsed: fallback.parsed,
-      model: fallbackModel,
-      usedFallback: true
+      model: fallback.model,
+      usedFallback: true,
+      promptTokens: fallback.promptTokens,
+      completionTokens: fallback.completionTokens
     };
   }
   if (fallback.rateLimited) {
     return {
       ok: false,
       rateLimited: true,
-      retryAfterSeconds: fallback.retryAfterSeconds
+      retryAfterSeconds: fallback.retryAfterSeconds,
+      usedFallback: true
     };
   }
 
-  return { ok: false, publicError: ERRORS.SERVER_ERROR };
+  return { ok: false, publicError: ERRORS.SERVER_ERROR, usedFallback: true };
 }
