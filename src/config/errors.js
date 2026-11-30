@@ -8,9 +8,9 @@ export const ERRORS = {
   NO_TOPIC: 'テストモードではテーマが必要です',
   NO_CLASS_CODE: 'クラスコードが必要です',
   INVALID_CLASS_CODE: '無効なクラスコードです',
-  GROQ_API_ERROR: 'AI サービスでエラーが発生しました',
-  SERVER_ERROR: 'サーバーエラーが発生しました',
-  RATE_LIMIT_EXCEEDED: '使いすぎです。少し待ってからもう一度試してください',
+  GROQ_API_ERROR: 'チェックできませんでした。もう一度試してください。',
+  SERVER_ERROR: 'チェックできませんでした。もう一度試してください。',
+  RATE_LIMIT_EXCEEDED: '連続ではチェックできません。秒数が終わるまで待って、もう一度試してください。',
 };
 
 export const HTTP_STATUS = {
