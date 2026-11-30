@@ -69,7 +69,11 @@ function usageFrom(data) {
 }
 
 function answeredModel(requested, data) {
-  return metricModel(data?.model) || metricModel(requested);
+  const asked = metricModel(requested);
+  const reported = metricModel(data?.model);
+  if (!asked) return null;
+  if (reported === asked || (reported && reported.startsWith(`${asked}-`))) return reported;
+  return asked;
 }
 
 function parseModelContent(data) {

@@ -7,6 +7,7 @@ import { ERRORS, HTTP_STATUS } from "@/config/errors";
 import { validateAndFixResponse } from "@/lib/validators";
 import { applyFeedbackPolicy } from "@/lib/applyFeedbackPolicy";
 import { saveCheck } from "@/lib/saveCheck";
+import { metricsFromGroq } from "@/lib/checkMetrics";
 import { MAX_CHAR_COUNT } from "@/features/writing-checker/constants";
 import { sanitizeInput } from "@/lib/sanitize";
 import { normalizeTopicText } from "@/lib/normalizeTopicText";
@@ -74,7 +75,16 @@ function attachGuestCookie(response, sessionInfo) {
 }
 
 export async function POST(req) {
+  // Captured before enqueue so duration_ms includes time spent waiting.
+  const startedAt = Date.now();
   const sessionInfo = getGuestSession(req);
+
+  function persistCheck(fields, groqResult = null) {
+    return saveCheck({
+      ...fields,
+      ...metricsFromGroq(groqResult, startedAt)
+    });
+  }
 
   try {
     const response = await enqueue(req, async (r) => {
@@ -111,7 +121,7 @@ export async function POST(req) {
 
       if (isTestMode && wordCount < TEST_MODE.minWords) {
         const tooShortFeedback = buildTooShortFeedback(topicText);
-        const checkId = await saveCheck({
+        const checkId = await persistCheck({
           studentText: text,
           topicText,
           mode: requestedMode,
@@ -137,21 +147,22 @@ export async function POST(req) {
         includePrepFeedback: shouldIncludePrepFeedback
       });
 
+      let groqResult = null;
       try {
-        const groqResult = await fetchGroqFeedback({
+        groqResult = await fetchGroqFeedback({
           apiKey: CLASS11_API_KEY,
           prompt
         });
 
         if (!groqResult.ok) {
           await releaseAcquiredSlot(rateLimit);
-          await saveCheck({
+          await persistCheck({
             studentText: text,
             topicText,
             mode: requestedMode,
             status: "error",
             feedback: { status: "error", mode: requestedMode, topicText: topicText || null }
-          });
+          }, groqResult);
           if (groqResult.rateLimited) {
             return rateLimitedResponse(
               parseRetryAfterSeconds(
@@ -178,13 +189,13 @@ export async function POST(req) {
           parsedFeedback = applyFeedbackPolicy(text, parsedFeedback);
         }
 
-        const checkId = await saveCheck({
+        const checkId = await persistCheck({
           studentText: text,
           topicText,
           mode: requestedMode,
           status: "ok",
           feedback: parsedFeedback
-        });
+        }, groqResult);
 
         const responseBody = {
           submissionId: checkId,
@@ -197,13 +208,13 @@ export async function POST(req) {
         return NextResponse.json(responseBody, { status: HTTP_STATUS.OK });
       } catch (error) {
         await releaseAcquiredSlot(rateLimit);
-        await saveCheck({
+        await persistCheck({
           studentText: text,
           topicText,
           mode: requestedMode,
           status: "error",
           feedback: { status: "error", mode: requestedMode, topicText: topicText || null }
-        });
+        }, groqResult);
         throw error;
       }
     });

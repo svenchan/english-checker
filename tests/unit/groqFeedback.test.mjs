@@ -242,21 +242,24 @@ test("a success returns usage token counts and the model Groq reported", async (
   }).includes("TEXT_NOT_A_METRIC"), false);
 });
 
-test("missing usage is null and an unsafe response model is not kept", async () => {
-  const fetchImpl = async () =>
-    jsonResponse(200, {
-      model: "not a model id",
-      choices: [{ message: { content: JSON.stringify({ mistakes: [] }) } }]
+test("missing usage is null and a response model that is not the one we called is not kept", async () => {
+  const cases = ["not a model id", "NotAModel"];
+  for (const model of cases) {
+    const fetchImpl = async () =>
+      jsonResponse(200, {
+        model,
+        choices: [{ message: { content: JSON.stringify({ mistakes: [] }) } }]
+      });
+
+    const result = await fetchGroqFeedback({
+      apiKey: "same-key",
+      prompt: "student text",
+      fetchImpl
     });
 
-  const result = await fetchGroqFeedback({
-    apiKey: "same-key",
-    prompt: "student text",
-    fetchImpl
-  });
-
-  assert.equal(result.ok, true);
-  assert.equal(result.model, GROQ_SETTINGS.model);
-  assert.equal(result.promptTokens, null);
-  assert.equal(result.completionTokens, null);
+    assert.equal(result.ok, true);
+    assert.equal(result.model, GROQ_SETTINGS.model);
+    assert.equal(result.promptTokens, null);
+    assert.equal(result.completionTokens, null);
+  }
 });
