@@ -4,6 +4,7 @@ import { ERRORS } from "../../src/config/errors.js";
 import { GROQ_SETTINGS } from "../../src/config/prompts.js";
 import {
   FALLBACK_GROQ_MODEL,
+  GROQ_SPEND_LIMIT_LOG,
   fetchGroqFeedback
 } from "../../src/app/api/check/groqFeedback.js";
 
@@ -191,6 +192,154 @@ test("a Groq 429 HTTP date is parsed and does not call the fallback", async () =
   } finally {
     Date.now = originalNow;
   }
+});
+
+function spendLimitBody(message = "Organization spend limit reached SECRET_SPEND_BODY") {
+  return {
+    error: {
+      message,
+      type: "invalid_request_error",
+      code: "blocked_api_access"
+    }
+  };
+}
+
+test("a Groq 400 blocked_api_access does not call the fallback", async () => {
+  const logged = [];
+  console.error = (...args) => {
+    logged.push(args.map((part) => String(part)).join(" "));
+  };
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    return jsonResponse(400, spendLimitBody());
+  };
+
+  const result = await fetchGroqFeedback({
+    apiKey: "same-key",
+    prompt: "UNIQUE_STUDENT_SENTENCE",
+    fetchImpl
+  });
+
+  assert.equal(calls, 1);
+  assert.deepEqual(result, {
+    ok: false,
+    spendLimited: true,
+    publicError: ERRORS.SPEND_LIMIT_REACHED,
+    usedFallback: false
+  });
+  assert.equal(JSON.stringify(result).includes("SECRET_SPEND_BODY"), false);
+  assert.equal(JSON.stringify(result).includes("UNIQUE_STUDENT_SENTENCE"), false);
+  assert.equal(JSON.stringify(result).includes("blocked_api_access"), false);
+  assert.deepEqual(logged, [GROQ_SPEND_LIMIT_LOG]);
+});
+
+test("blocked_api_access is not retried as a JSON-format failure", async () => {
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    return jsonResponse(400, spendLimitBody("Failed to generate JSON"));
+  };
+
+  const result = await fetchGroqFeedback({
+    apiKey: "same-key",
+    prompt: "student text",
+    fetchImpl
+  });
+
+  assert.equal(calls, 1);
+  assert.equal(result.spendLimited, true);
+  assert.equal(result.usedFallback, false);
+  assert.equal(result.publicError, ERRORS.SPEND_LIMIT_REACHED);
+});
+
+test("a Groq 400 with a different code still uses the fallback", async () => {
+  const calls = [];
+  const fetchImpl = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body.model);
+    if (body.model === GROQ_SETTINGS.model) {
+      return jsonResponse(400, {
+        error: {
+          message: "unsupported parameter SECRET_OTHER_400",
+          type: "invalid_request_error",
+          code: "invalid_request_error"
+        }
+      });
+    }
+    return feedbackResponse([]);
+  };
+
+  const result = await fetchGroqFeedback({
+    apiKey: "same-key",
+    prompt: "student text",
+    fetchImpl
+  });
+
+  assert.deepEqual(calls, [GROQ_SETTINGS.model, FALLBACK_GROQ_MODEL]);
+  assert.equal(result.ok, true);
+  assert.equal(result.usedFallback, true);
+  assert.equal(JSON.stringify(result).includes("SECRET_OTHER_400"), false);
+});
+
+test("a Groq 400 that only mentions blocked_api_access in the message still falls back", async () => {
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    return jsonResponse(400, {
+      error: {
+        message: "see blocked_api_access SECRET_MENTION",
+        type: "invalid_request_error"
+      }
+    });
+  };
+
+  const result = await fetchGroqFeedback({
+    apiKey: "same-key",
+    prompt: "student text",
+    fetchImpl
+  });
+
+  assert.equal(calls, 2);
+  assert.deepEqual(result, {
+    ok: false,
+    publicError: ERRORS.SERVER_ERROR,
+    usedFallback: true
+  });
+  assert.equal(JSON.stringify(result).includes("SECRET_MENTION"), false);
+  assert.equal(JSON.stringify(result).includes("blocked_api_access"), false);
+});
+
+test("a Groq 429 still does not call the fallback when the body names blocked_api_access", async () => {
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    return jsonResponse(
+      429,
+      {
+        error: {
+          message: "slow down SECRET_LIMIT",
+          type: "rate_limit_error",
+          code: "blocked_api_access"
+        }
+      },
+      { "retry-after": "4" }
+    );
+  };
+
+  const result = await fetchGroqFeedback({
+    apiKey: "same-key",
+    prompt: "student text",
+    fetchImpl
+  });
+
+  assert.equal(calls, 1);
+  assert.equal(result.ok, false);
+  assert.equal(result.rateLimited, true);
+  assert.equal(result.usedFallback, false);
+  assert.equal(result.retryAfterSeconds, 4);
+  assert.equal(result.spendLimited, undefined);
+  assert.equal(JSON.stringify(result).includes("SECRET_LIMIT"), false);
 });
 
 test("both models failing returns only the safe Japanese error", async () => {
