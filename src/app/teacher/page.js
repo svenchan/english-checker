@@ -9,7 +9,8 @@ export const dynamic = "force-dynamic";
 
 const VALID_FILTERS = new Set(["all", CHECKER_MODES.PRACTICE, CHECKER_MODES.TEST]);
 
-export default async function TeacherPage({ searchParams }) {
+export default async function TeacherPage(props) {
+  const searchParams = await props.searchParams;
   if (isDatabaseConfigured()) {
     const session = await getSession();
     if (!session) redirect("/login");

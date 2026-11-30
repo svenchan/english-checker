@@ -1,4 +1,5 @@
-export default function LoginPage({ searchParams }) {
+export default async function LoginPage(props) {
+  const searchParams = await props.searchParams;
   const failed = searchParams?.error === "1";
 
   return (
