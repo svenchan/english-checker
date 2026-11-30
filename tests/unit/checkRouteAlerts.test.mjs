@@ -66,6 +66,15 @@ function assertNoPrivate(value) {
   assert.equal(encoded.includes(TOKEN), false);
 }
 
+function isGithubHost(url) {
+  try {
+    const host = new URL(String(url)).hostname;
+    return host === "github.com" || host.endsWith(".github.com");
+  } catch {
+    return false;
+  }
+}
+
 function holdGithub() {
   const calls = [];
   let release;
@@ -125,7 +134,7 @@ describe("POST /api/check alerts stay off the student response", { concurrency: 
     assert.equal(response.status, HTTP_STATUS.SERVER_ERROR);
     assert.deepEqual(body, { error: ERRORS.SERVER_ERROR });
     assertNoPrivate(body);
-    assert.equal(urls.some((url) => url.includes("github.com")), false);
+    assert.equal(urls.some((url) => isGithubHost(url)), false);
     assert.equal(info.length, 1);
     assert.equal(info[0], "ALERT_GITHUB_TOKEN is unset; skipping alert");
     assertNoPrivate(info);
@@ -175,7 +184,7 @@ describe("POST /api/check alerts stay off the student response", { concurrency: 
     });
     const github = holdGithub();
     globalThis.fetch = async (url) => {
-      assert.equal(String(url).includes("github.com"), false);
+      assert.equal(isGithubHost(url), false);
       return groqOk();
     };
 
