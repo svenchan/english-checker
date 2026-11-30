@@ -29,6 +29,26 @@ test("teacher auth migrations create tables only when missing", () => {
   }
 });
 
+test("check metrics columns are added without rewriting existing rows", () => {
+  const rel = "supabase/migrations/20261130_check_metrics.sql";
+  assert.equal(SCHEMA_MIGRATIONS.at(-1), rel);
+  const sql = readFileSync(resolve(root, rel), "utf8");
+  const lowered = sql.toLowerCase();
+  for (const column of [
+    "duration_ms",
+    "model",
+    "used_fallback",
+    "prompt_tokens",
+    "completion_tokens"
+  ]) {
+    assert.match(lowered, new RegExp(`add column if not exists ${column}\\b`));
+  }
+  assert.equal(lowered.includes("not null"), false);
+  assert.equal(/\bdefault\b/.test(lowered), false);
+  assert.equal(/\bupdate\b/.test(lowered), false);
+  assert.equal(sqlDropsTable(sql, "checks"), false);
+});
+
 test("the old writing_submissions test-mode migration is not applied", () => {
   const leftover = "supabase/migrations/20241216_test_mode.sql";
   assert.equal(SCHEMA_MIGRATIONS.includes(leftover), false);
