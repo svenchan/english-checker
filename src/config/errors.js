@@ -12,6 +12,9 @@ export const ERRORS = {
   SERVER_ERROR: 'チェックできませんでした。もう一度試してください。',
   RATE_LIMIT_EXCEEDED: '連続ではチェックできません。秒数が終わるまで待って、もう一度試してください。',
   DAILY_CAP_REACHED: '本日のチェック上限に達しました。明日0時以降にもう一度試してください。',
+  // Groq's organisation spend limit does not clear on retry. Tell the student
+  // to ask the teacher, and do not mention Groq, billing, or the writing.
+  SPEND_LIMIT_REACHED: '現在チェックをご利用いただけません。先生にお知らせください。',
 };
 
 export const HTTP_STATUS = {
