@@ -1,6 +1,4 @@
 import { NextResponse } from "next/server";
-import { SESSION_COOKIE } from "@/lib/authConstants";
-import { isSessionValid } from "@/lib/authEdge";
 
 const connectSrc = "'self' https://api.groq.com https://*.supabase.co https://*.supabase.in";
 const imgSrc = "'self' data: blob:";
@@ -20,15 +18,6 @@ const generateNonce = () => {
 };
 
 export async function middleware(request) {
-	const { pathname } = request.nextUrl;
-
-	if (pathname.startsWith("/teacher")) {
-		const sessionId = request.cookies.get(SESSION_COOKIE)?.value;
-		if (!sessionId || !(await isSessionValid(sessionId))) {
-			return NextResponse.redirect(new URL("/login", request.url));
-		}
-	}
-
 	const nonce = generateNonce();
 	const scriptSrc = [`'self'`, `'nonce-${nonce}'`];
 

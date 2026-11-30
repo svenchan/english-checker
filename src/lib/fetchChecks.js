@@ -1,4 +1,5 @@
-import sql from "@/lib/db";
+import { getSql } from "@/lib/db";
+import { isDatabaseConfigured } from "@/lib/databaseUrl";
 import { CHECKER_MODES } from "@/config/testMode";
 
 const SIDEBAR_LIMIT = 20;
@@ -16,11 +17,12 @@ function serializeCheck(row) {
 }
 
 export async function fetchChecks({ filter = "all", limit = SIDEBAR_LIMIT } = {}) {
-  if (!process.env.DATABASE_URL) {
+  if (!isDatabaseConfigured()) {
     return { checks: [], loadError: false, disabled: true };
   }
 
   try {
+    const sql = getSql();
     const rows =
       filter === CHECKER_MODES.TEST
         ? await sql`
@@ -57,11 +59,12 @@ export async function fetchChecks({ filter = "all", limit = SIDEBAR_LIMIT } = {}
 }
 
 export async function fetchCheckById(id) {
-  if (!process.env.DATABASE_URL || !id) {
+  if (!isDatabaseConfigured() || !id) {
     return null;
   }
 
   try {
+    const sql = getSql();
     const rows = await sql`
       select id, created_at, student_text, topic_text, mode, status, feedback
       from checks

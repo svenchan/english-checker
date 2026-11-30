@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import sql from "@/lib/db";
+import { getSql, isDatabaseConfigured } from "@/lib/db";
 import {
   SESSION_COOKIE,
   SESSION_DAYS,
@@ -10,6 +10,7 @@ import { cookies } from "next/headers";
 export { SESSION_COOKIE, sessionCookieOptions };
 
 export async function findTeacherByUsername(username) {
+  const sql = getSql();
   const rows = await sql`
     select id, password_hash
     from teachers
@@ -20,6 +21,7 @@ export async function findTeacherByUsername(username) {
 }
 
 export async function createSession(teacherId) {
+  const sql = getSql();
   const sessionId = randomUUID();
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
   await sql`
@@ -41,8 +43,9 @@ export async function getSession(request) {
     sessionId = cookieStore.get(SESSION_COOKIE)?.value;
   }
 
-  if (!sessionId) return null;
+  if (!sessionId || !isDatabaseConfigured()) return null;
 
+  const sql = getSql();
   const rows = await sql`
     select id, teacher_id
     from sessions
@@ -55,7 +58,8 @@ export async function getSession(request) {
 }
 
 export async function deleteSession(sessionId) {
-  if (!sessionId) return;
+  if (!sessionId || !isDatabaseConfigured()) return;
+  const sql = getSql();
   await sql`
     delete from sessions
     where id = ${sessionId}

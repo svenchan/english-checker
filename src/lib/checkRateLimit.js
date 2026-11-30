@@ -1,8 +1,10 @@
+import { isDatabaseConfigured } from "./databaseUrl.js";
+
 export const CHECK_RATE_LIMIT_SECONDS = 60;
 
-async function getSql() {
-  const { default: sql } = await import("./db.js");
-  return sql;
+async function sqlClient() {
+  const { getSql } = await import("./db.js");
+  return getSql();
 }
 
 /**
@@ -32,12 +34,12 @@ export function retryAfterFromTimestamp(lastCheckedAt, nowMs = Date.now()) {
  * @param {string} sessionId
  */
 export async function tryConsumeCheckRateLimit(sessionId) {
-  if (!sessionId) {
-    return { limited: false, acquired: false, sessionId: null, previousCheckedAt: null };
+  if (!sessionId || !isDatabaseConfigured()) {
+    return { limited: false, acquired: false, sessionId: sessionId || null, previousCheckedAt: null };
   }
 
   try {
-    const sql = await getSql();
+    const sql = await sqlClient();
     const [row] = await sql`
       with previous as (
         select last_checked_at
@@ -86,10 +88,10 @@ export async function tryConsumeCheckRateLimit(sessionId) {
  * @param {Date|string|null} previousCheckedAt
  */
 export async function releaseCheckRateLimit(sessionId, previousCheckedAt) {
-  if (!sessionId) return;
+  if (!sessionId || !isDatabaseConfigured()) return;
 
   try {
-    const sql = await getSql();
+    const sql = await sqlClient();
     if (previousCheckedAt) {
       await sql`
         update check_rate_limits
