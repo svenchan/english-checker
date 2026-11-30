@@ -32,6 +32,7 @@ Practice mode keeps the topic optional. Test mode assigns a topic, runs a 5-minu
 | `GET` | `/api/auth/me` | `{ loggedIn: true \| false }` |
 | `POST` | `/api/auth/login` | Verify the teacher password and set the session cookie (7 days). Form posts redirect to `/teacher`; JSON posts return `{ success: true }` for the header menu |
 | `POST` | `/api/auth/logout` | Delete the session and redirect to `/` |
+| `GET`, `POST` | `/api/alerts/test` | Open a test alert. Requires `Authorization: Bearer` with `CRON_SECRET`. See [Operational alerts](docs/alerts.md) |
 
 ## Development
 
@@ -50,6 +51,8 @@ Preview and load tests use a separate database. See [Preview test database](docs
 
 Daily check counts, latency, token totals, and an estimated Groq cost are SQL queries in [Usage queries](docs/usage-queries.md). Run them on the Preview branch or with a read-only role. They do not select student writing.
 
+Operational alerts open a GitHub issue when a check errors, the fallback model is used, a check takes 20 seconds or longer, the daily cap reaches 80% or 100%, or Groq returns `blocked_api_access`. See [Operational alerts](docs/alerts.md).
+
 ### Environment
 
 Put these in `.env.local`:
@@ -57,6 +60,7 @@ Put these in `.env.local`:
 - `GROQ_API_KEY_11` — Groq API key used for every check
 - `DATABASE_URL` — Neon connection string
 - `DAILY_CHECK_CAP` — optional positive integer. Maximum Groq checks for one Asia/Tokyo day, shared by every user. Unset or invalid uses 2000.
+- `ALERT_GITHUB_TOKEN`, `ALERT_GITHUB_REPO`, and `CRON_SECRET` — optional. Used only for operational alerts. See [Operational alerts](docs/alerts.md).
 
 Without `DATABASE_URL`, the checker can still return feedback, but saves fail and `/teacher` shows that the database is not configured. The rate limit fails open if its table is missing. The daily cap also allows the check when `DATABASE_URL` is unset or `daily_check_counts` is not there yet. If that table exists and reserving a slot fails for any other reason, the check is refused with the daily-cap message. The app connects only when a query runs, and keeps a pool of one connection. Use Neon’s pooled connection string.
 
@@ -67,11 +71,13 @@ node scripts/apply-neon-schema.mjs
 node scripts/create-teacher.js
 ```
 
-The script applies the SQL files in `supabase/migrations` in order: `checks`, then `teachers` and `sessions`, then `check_rate_limits`, then nullable per-check metrics columns, then `daily_check_counts`. It is safe to run again. It does not drop `teachers` or `sessions`, so an existing teacher account and its sessions stay in place. Existing check rows keep null metrics.
+The script applies the SQL files in `supabase/migrations` in order: `checks`, then `teachers` and `sessions`, then `check_rate_limits`, then nullable per-check metrics columns, then `daily_check_counts`, then `alert_events`. It is safe to run again. It does not drop `teachers` or `sessions`, so an existing teacher account and its sessions stay in place. Existing check rows keep null metrics.
 
 ## Data and privacy
 
 Students use the checker with no account. The app stores anonymous writing, AI feedback, mode, status, and timestamps. It also stores non-personal check metrics: duration, a model id, a fallback flag, and token counts. It does not store names, student IDs, or other identifying fields. The guest cookie is only a rate-limit key.
+
+Operational alerts, described in [Operational alerts](docs/alerts.md), may record the alert type, time, environment, counts, durations, a model id, the cap, and a short error code. They do not include the writing, the topic, the feedback, or any secret.
 
 Submitted text is sent to Groq in the United States for grammar analysis. Zero Data Retention is enabled: Groq processes the text in memory and does not store prompts or responses.
 

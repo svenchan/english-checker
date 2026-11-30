@@ -21,6 +21,7 @@ import {
 } from "@/lib/checkRateLimit";
 import { parseRetryAfterSeconds } from "@/lib/retryAfter";
 import { tryReserveDailyCheck } from "@/lib/dailyCheckCap";
+import { scheduleCheckAlerts } from "@/lib/alerts";
 
 // A check can wait in the process-local queue, call Groq, retry JSON
 // formatting, and then call the fallback model. That can run past 20 seconds.
@@ -87,11 +88,33 @@ export async function POST(req) {
   const startedAt = Date.now();
   const sessionInfo = getGuestSession(req);
 
-  function persistCheck(fields, groqResult = null) {
-    return saveCheck({
+  function alertErrorCode(groqResult, thrown) {
+    if (groqResult?.spendLimited) return "blocked_api_access";
+    if (groqResult?.rateLimited) return "rate_limited";
+    if (thrown) return "exception";
+    if (groqResult && groqResult.ok === false) return "check_failed";
+    return null;
+  }
+
+  // Alerts run after the row is saved. They must not change the response.
+  async function persistCheck(fields, groqResult = null, dailyCap = null, thrown = false) {
+    const row = {
       ...fields,
       ...metricsFromGroq(groqResult, startedAt)
+    };
+    const id = await saveCheck(row);
+    const reserved = dailyCap?.reason === "reserved";
+    scheduleCheckAlerts({
+      status: row.status,
+      usedFallback: row.usedFallback === true,
+      durationMs: row.durationMs,
+      model: row.model,
+      count: reserved ? dailyCap.count : null,
+      cap: reserved ? dailyCap.cap : null,
+      errorCode: alertErrorCode(groqResult, thrown),
+      groqBlocked: groqResult?.spendLimited === true
     });
+    return id;
   }
 
   try {
@@ -178,7 +201,7 @@ export async function POST(req) {
             mode: requestedMode,
             status: "error",
             feedback: { status: "error", mode: requestedMode, topicText: topicText || null }
-          }, groqResult);
+          }, groqResult, dailyCap);
           if (groqResult.rateLimited) {
             return rateLimitedResponse(
               parseRetryAfterSeconds(
@@ -217,7 +240,7 @@ export async function POST(req) {
           mode: requestedMode,
           status: "ok",
           feedback: parsedFeedback
-        }, groqResult);
+        }, groqResult, dailyCap);
 
         const responseBody = {
           submissionId: checkId,
@@ -236,7 +259,7 @@ export async function POST(req) {
           mode: requestedMode,
           status: "error",
           feedback: { status: "error", mode: requestedMode, topicText: topicText || null }
-        }, groqResult);
+        }, groqResult, dailyCap, true);
         throw error;
       }
     });
