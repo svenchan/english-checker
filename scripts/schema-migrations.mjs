@@ -7,7 +7,8 @@ export const SCHEMA_MIGRATIONS = [
   "supabase/migrations/20260519_teacher_auth.sql",
   "supabase/migrations/20260519_teacher_auth_rebuild.sql",
   "supabase/migrations/20261105_check_rate_limits.sql",
-  "supabase/migrations/20261130_check_metrics.sql"
+  "supabase/migrations/20261130_check_metrics.sql",
+  "supabase/migrations/20261130_daily_check_counts.sql"
 ];
 
 const PROTECTED_TABLES = ["teachers", "sessions"];

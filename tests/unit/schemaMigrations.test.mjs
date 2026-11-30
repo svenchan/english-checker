@@ -31,7 +31,7 @@ test("teacher auth migrations create tables only when missing", () => {
 
 test("check metrics columns are added without rewriting existing rows", () => {
   const rel = "supabase/migrations/20261130_check_metrics.sql";
-  assert.equal(SCHEMA_MIGRATIONS.at(-1), rel);
+  assert.equal(SCHEMA_MIGRATIONS.includes(rel), true);
   const sql = readFileSync(resolve(root, rel), "utf8");
   const lowered = sql.toLowerCase();
   for (const column of [
@@ -47,6 +47,21 @@ test("check metrics columns are added without rewriting existing rows", () => {
   assert.equal(/\bdefault\b/.test(lowered), false);
   assert.equal(/\bupdate\b/.test(lowered), false);
   assert.equal(sqlDropsTable(sql, "checks"), false);
+});
+
+test("daily check counts are created only when the table is missing", () => {
+  const rel = "supabase/migrations/20261130_daily_check_counts.sql";
+  assert.equal(SCHEMA_MIGRATIONS.at(-1), rel);
+  const sql = readFileSync(resolve(root, rel), "utf8");
+  const lowered = sql.toLowerCase();
+  assert.match(lowered, /create table if not exists public\.daily_check_counts/);
+  assert.match(lowered, /day\s+date\s+primary key/);
+  assert.match(lowered, /count\s+integer\s+not null/);
+  assert.equal(/\bdrop\s+table\b/.test(lowered), false);
+  assert.equal(sqlDropsTable(sql, "checks"), false);
+  assert.equal(sqlDropsTable(sql, "teachers"), false);
+  assert.equal(sqlDropsTable(sql, "sessions"), false);
+  assert.equal(sqlDropsTable(sql, "daily_check_counts"), false);
 });
 
 test("the old writing_submissions test-mode migration is not applied", () => {
