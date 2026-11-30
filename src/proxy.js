@@ -17,7 +17,7 @@ const generateNonce = () => {
 	return Array.from(array, (b) => b.toString(16).padStart(2, "0")).join("");
 };
 
-export async function middleware(request) {
+export async function proxy(request) {
 	const nonce = generateNonce();
 	const scriptSrc = [`'self'`, `'nonce-${nonce}'`];
 

@@ -2,7 +2,7 @@
 
 English writing checker for Japanese junior high school. Students open the checker directly, submit a short piece of writing, and get grammar, spelling, and vocabulary feedback from Groq. A teacher can sign in and replay recent submissions.
 
-The app is a Next.js 15 App Router project, deployed on Vercel. Checks, teacher accounts, sessions, and the per-browser rate limit are stored in Neon (Postgres, Singapore).
+The app is a Next.js 16 App Router project, deployed on Vercel. Node.js 20.9 or later is required. Checks, teacher accounts, sessions, and the per-browser rate limit are stored in Neon (Postgres, Singapore).
 
 ## How a check works
 
@@ -41,7 +41,7 @@ npm run dev
 ```
 
 - `npm run dev` — Next.js dev server
-- `npm run lint` — ESLint (Next.js and Core Web Vitals)
+- `npm run lint` — ESLint CLI (`eslint .`, Next.js Core Web Vitals)
 - `npm run build` — lint, then production build
 - `npm start` — production server
 - `npm test` — unit tests with Node's built-in test runner
