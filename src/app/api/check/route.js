@@ -13,9 +13,12 @@ import { normalizeTopicText } from "@/lib/normalizeTopicText";
 import { CHECKER_MODES, TEST_MODE, buildTooShortFeedback } from "@/config/testMode";
 import { countEffectiveWords, countSentences } from "@/lib/wordCount";
 import {
+  CHECK_RATE_LIMIT_SECONDS,
   releaseCheckRateLimit,
+  retryAfterFromTimestamp,
   tryConsumeCheckRateLimit
 } from "@/lib/checkRateLimit";
+import { parseRetryAfterSeconds } from "@/lib/retryAfter";
 
 // A check can wait in the process-local queue, call Groq, retry JSON
 // formatting, and then call the fallback model. That can run past 20 seconds.
@@ -37,14 +40,15 @@ function getGuestSession(req) {
 }
 
 function rateLimitedResponse(retryAfterSeconds) {
+  const seconds = Math.max(1, Math.ceil(Number(retryAfterSeconds) || 1));
   return NextResponse.json(
     {
       error: ERRORS.RATE_LIMIT_EXCEEDED,
-      retryAfterSeconds
+      retryAfterSeconds: seconds
     },
     {
       status: HTTP_STATUS.RATE_LIMIT,
-      headers: { "Retry-After": String(retryAfterSeconds) }
+      headers: { "Retry-After": String(seconds) }
     }
   );
 }
@@ -123,6 +127,7 @@ export async function POST(req) {
         );
       }
 
+      const consumedAtMs = Date.now();
       const rateLimit = await tryConsumeCheckRateLimit(sessionInfo.sessionId);
       if (rateLimit.limited) {
         return rateLimitedResponse(rateLimit.retryAfterSeconds);
@@ -148,9 +153,12 @@ export async function POST(req) {
             feedback: { status: "error", mode: requestedMode, topicText: topicText || null }
           });
           if (groqResult.rateLimited) {
-            return NextResponse.json(
-              { error: ERRORS.RATE_LIMIT_EXCEEDED },
-              { status: HTTP_STATUS.RATE_LIMIT }
+            return rateLimitedResponse(
+              parseRetryAfterSeconds(
+                groqResult.retryAfterSeconds,
+                Date.now(),
+                CHECK_RATE_LIMIT_SECONDS
+              )
             );
           }
           return NextResponse.json(
@@ -178,13 +186,15 @@ export async function POST(req) {
           feedback: parsedFeedback
         });
 
-        return NextResponse.json(
-          {
-            submissionId: checkId,
-            feedback: parsedFeedback
-          },
-          { status: HTTP_STATUS.OK }
-        );
+        const responseBody = {
+          submissionId: checkId,
+          feedback: parsedFeedback
+        };
+        if (rateLimit.acquired) {
+          responseBody.retryAfterSeconds = retryAfterFromTimestamp(consumedAtMs);
+        }
+
+        return NextResponse.json(responseBody, { status: HTTP_STATUS.OK });
       } catch (error) {
         await releaseAcquiredSlot(rateLimit);
         await saveCheck({

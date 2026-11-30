@@ -1,6 +1,7 @@
 import { ERRORS } from "../../../config/errors.js";
 import { GROQ_SETTINGS, SYSTEM_MESSAGE } from "../../../config/prompts.js";
 import { CHECK_RATE_LIMIT_SECONDS } from "../../../lib/checkRateLimit.js";
+import { parseRetryAfterSeconds } from "../../../lib/retryAfter.js";
 
 export const GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions";
 
@@ -43,10 +44,11 @@ function buildRequestBody(model, prompt, { useJsonResponseFormat, settings, syst
 }
 
 function retryAfterSecondsFromHeader(response) {
-  const raw = response?.headers?.get?.("retry-after");
-  const seconds = Number(raw);
-  if (Number.isFinite(seconds) && seconds > 0) return Math.ceil(seconds);
-  return CHECK_RATE_LIMIT_SECONDS;
+  return parseRetryAfterSeconds(
+    response?.headers?.get?.("retry-after"),
+    Date.now(),
+    CHECK_RATE_LIMIT_SECONDS
+  );
 }
 
 async function readErrorMessage(response) {

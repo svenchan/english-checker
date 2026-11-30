@@ -164,6 +164,33 @@ test("a Groq 429 does not call the fallback model", async () => {
   assert.equal(JSON.stringify(result).includes("SECRET_LIMIT"), false);
 });
 
+test("a Groq 429 HTTP date is parsed and does not call the fallback", async () => {
+  const now = Date.parse("2026-11-30T00:00:00.000Z");
+  const originalNow = Date.now;
+  Date.now = () => now;
+  let calls = 0;
+  try {
+    const fetchImpl = async () => {
+      calls += 1;
+      return jsonResponse(
+        429,
+        { error: { message: "slow down" } },
+        { "retry-after": "Tue, 30 Nov 2026 00:00:30 GMT" }
+      );
+    };
+    const result = await fetchGroqFeedback({
+      apiKey: "same-key",
+      prompt: "student text",
+      fetchImpl
+    });
+    assert.equal(calls, 1);
+    assert.equal(result.rateLimited, true);
+    assert.equal(result.retryAfterSeconds, 30);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
 test("both models failing returns only the safe Japanese error", async () => {
   let calls = 0;
   const fetchImpl = async () => {

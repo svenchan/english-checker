@@ -1,6 +1,8 @@
 // src/features/writing-checker/services/checkingService.js
 
 import { CHECKER_MODES } from "@/config/testMode";
+import { parseRetryAfterSeconds } from "@/lib/retryAfter";
+import { studentFacingMessage } from "../lib/checkCooldown";
 
 const CHECK_ENDPOINT = "/api/check";
 
@@ -27,10 +29,15 @@ export async function submitWritingCheck(payload) {
   const data = await response.json().catch(() => null);
 
   if (!response.ok) {
-    const errorMessage = data?.error || "サーバーエラーが発生しました";
-    const error = new Error(errorMessage);
+    const payload = data && typeof data === "object" ? data : {};
+    const error = new Error(studentFacingMessage(response.status, payload));
     error.status = response.status;
-    error.payload = data;
+    error.payload = payload;
+    error.retryAfterSeconds = parseRetryAfterSeconds(
+      payload.retryAfterSeconds,
+      Date.now(),
+      parseRetryAfterSeconds(response.headers.get("Retry-After"), Date.now(), null)
+    );
     throw error;
   }
 
