@@ -5,7 +5,8 @@ import { GROQ_SETTINGS } from "../../src/config/prompts.js";
 import {
   FALLBACK_GROQ_MODEL,
   GROQ_SPEND_LIMIT_LOG,
-  fetchGroqFeedback
+  fetchGroqFeedback,
+  shouldForceFallback
 } from "../../src/app/api/check/groqFeedback.js";
 
 const originalConsoleError = console.error;
@@ -34,7 +35,7 @@ test.afterEach(() => {
   console.info = originalConsoleInfo;
 });
 
-test("primary failure falls back to Llama on the same API key", async () => {
+test("primary failure falls back to gpt-oss-120b on the same API key", async () => {
   const calls = [];
   const fetchImpl = async (_url, init) => {
     const body = JSON.parse(init.body);
@@ -42,6 +43,7 @@ test("primary failure falls back to Llama on the same API key", async () => {
       model: body.model,
       authorization: init.headers.Authorization,
       reasoning_effort: body.reasoning_effort,
+      seed: body.seed,
       response_format: body.response_format
     });
     if (body.model === GROQ_SETTINGS.model) {
@@ -59,17 +61,81 @@ test("primary failure falls back to Llama on the same API key", async () => {
   assert.equal(result.ok, true);
   assert.equal(result.usedFallback, true);
   assert.equal(result.model, FALLBACK_GROQ_MODEL);
-  assert.equal(result.model, "llama-3.3-70b-versatile");
+  assert.equal(result.model, "openai/gpt-oss-120b");
   assert.equal(result.parsed.mistakes[0].corrected, "went");
   assert.equal(calls.length, 2);
   assert.equal(calls[0].model, "openai/gpt-oss-20b");
   assert.equal(calls[0].reasoning_effort, "low");
+  assert.equal(calls[0].seed, GROQ_SETTINGS.seed);
   assert.equal(calls[0].authorization, "Bearer same-key");
-  assert.equal(calls[1].model, "llama-3.3-70b-versatile");
+  assert.equal(calls[1].model, "openai/gpt-oss-120b");
   assert.equal(calls[1].authorization, "Bearer same-key");
-  assert.equal(calls[1].reasoning_effort, undefined);
+  assert.equal(calls[1].reasoning_effort, GROQ_SETTINGS.reasoning_effort);
+  assert.equal(calls[1].seed, GROQ_SETTINGS.seed);
   assert.deepEqual(calls[1].response_format, { type: "json_object" });
   assert.equal(JSON.stringify(result).includes("SECRET_PRIMARY"), false);
+});
+
+test("shouldForceFallback is true only for FORCE_GROQ_FALLBACK=1 outside production", () => {
+  assert.equal(
+    shouldForceFallback({ FORCE_GROQ_FALLBACK: "1", VERCEL_ENV: "preview" }),
+    true
+  );
+  assert.equal(
+    shouldForceFallback({ FORCE_GROQ_FALLBACK: "1", VERCEL_ENV: "production" }),
+    false
+  );
+  assert.equal(shouldForceFallback({ VERCEL_ENV: "preview" }), false);
+  assert.equal(shouldForceFallback({ FORCE_GROQ_FALLBACK: "true", VERCEL_ENV: "preview" }), false);
+  assert.equal(shouldForceFallback({}), false);
+  assert.equal(shouldForceFallback(undefined), false);
+});
+
+test("FORCE_GROQ_FALLBACK skips the primary model", async () => {
+  const calls = [];
+  const logged = [];
+  console.info = (...args) => {
+    logged.push(args.map((part) => String(part)).join(" "));
+  };
+  const fetchImpl = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body.model);
+    return feedbackResponse([]);
+  };
+
+  const result = await fetchGroqFeedback({
+    apiKey: "same-key",
+    prompt: "UNIQUE_STUDENT_SENTENCE",
+    fetchImpl,
+    env: { FORCE_GROQ_FALLBACK: "1", VERCEL_ENV: "preview" }
+  });
+
+  assert.deepEqual(calls, ["openai/gpt-oss-120b"]);
+  assert.equal(result.ok, true);
+  assert.equal(result.usedFallback, true);
+  assert.equal(result.model, "openai/gpt-oss-120b");
+  assert.equal(logged.includes("Primary Groq model skipped by FORCE_GROQ_FALLBACK"), true);
+  assert.equal(logged.join("\n").includes("UNIQUE_STUDENT_SENTENCE"), false);
+});
+
+test("FORCE_GROQ_FALLBACK is ignored in production", async () => {
+  const calls = [];
+  const fetchImpl = async (_url, init) => {
+    calls.push(JSON.parse(init.body).model);
+    return feedbackResponse([]);
+  };
+
+  const result = await fetchGroqFeedback({
+    apiKey: "same-key",
+    prompt: "student text",
+    fetchImpl,
+    env: { FORCE_GROQ_FALLBACK: "1", VERCEL_ENV: "production" }
+  });
+
+  assert.deepEqual(calls, [GROQ_SETTINGS.model]);
+  assert.equal(result.ok, true);
+  assert.equal(result.usedFallback, false);
+  assert.equal(result.model, GROQ_SETTINGS.model);
 });
 
 test("a failed JSON-format retry uses the fallback model", async () => {
