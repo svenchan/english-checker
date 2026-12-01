@@ -9,10 +9,21 @@ const UUID_RE =
 const TIMESTAMP_RE =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})$/;
 
+function displayCreatedAt(value) {
+  if (value instanceof Date) return value.toISOString();
+  return value;
+}
+
 function serializeCheck(row) {
+  const createdAt = displayCreatedAt(row.created_at);
+  const cursorCreatedAt =
+    typeof row.cursor_created_at === "string" && row.cursor_created_at
+      ? row.cursor_created_at
+      : createdAt;
   return {
     id: row.id,
-    createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
+    createdAt,
+    cursorCreatedAt,
     studentText: row.student_text ?? "",
     topicText: row.topic_text ?? null,
     mode: row.mode,
@@ -46,11 +57,12 @@ function parseTimestamp(value) {
   const offset = offsetMinutes(zone);
   if (offset === null) return null;
 
-  const millisecond = fraction ? Number(fraction.padEnd(3, "0").slice(0, 3)) : 0;
-  const createdAt = new Date(Date.UTC(year, month - 1, day, hour, minute - offset, second, millisecond));
-  if (Number.isNaN(createdAt.getTime())) return null;
+  // Date keeps milliseconds only. The returned text keeps all six microsecond digits.
+  const micro = Number((fraction ?? "").padEnd(6, "0").slice(0, 6));
+  const utcMillis = Date.UTC(year, month - 1, day, hour, minute - offset, second);
+  if (Number.isNaN(utcMillis)) return null;
 
-  const zoned = new Date(createdAt.getTime() + offset * 60_000);
+  const zoned = new Date(utcMillis + offset * 60_000);
   if (
     zoned.getUTCFullYear() !== year ||
     zoned.getUTCMonth() + 1 !== month ||
@@ -62,12 +74,15 @@ function parseTimestamp(value) {
     return null;
   }
 
-  return createdAt;
+  const utc = new Date(utcMillis);
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${utc.getUTCFullYear()}-${pad(utc.getUTCMonth() + 1)}-${pad(utc.getUTCDate())}T${pad(utc.getUTCHours())}:${pad(utc.getUTCMinutes())}:${pad(utc.getUTCSeconds())}.${String(micro).padStart(6, "0")}Z`;
 }
 
 /**
- * `created_at` ISO timestamp, then a comma, then a uuid.
+ * `created_at` as UTC text with microsecond precision, then a comma, then a uuid.
  * Invalid input returns null so the caller can show the first page.
+ * `createdAt` is the text passed to `timestamptz`, not a Date, so microseconds survive.
  */
 export function parseCheckCursor(value) {
   if (typeof value !== "string") return null;
@@ -102,13 +117,15 @@ function cursorDirection(before, after) {
   return { direction: beforeProvided ? "before" : "after", cursor };
 }
 
+// Cast through text. postgres.js rewrites a timestamptz parameter with Date#toISOString(),
+// which drops microseconds. The text cast keeps the full cursor for Postgres to parse.
 async function queryChecks(sql, { mode, direction, cursor, fetchLimit }) {
   if (direction === "before" && mode) {
     return sql`
-      select id, created_at, student_text, topic_text, mode, status, feedback
+      select id, created_at, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_created_at, student_text, topic_text, mode, status, feedback
       from checks
       where mode = ${mode}
-        and (created_at, id) < (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)
+        and (created_at, id) < (${cursor.createdAt}::text::timestamptz, ${cursor.id}::uuid)
       order by created_at desc, id desc
       limit ${fetchLimit}
     `;
@@ -116,9 +133,9 @@ async function queryChecks(sql, { mode, direction, cursor, fetchLimit }) {
 
   if (direction === "before") {
     return sql`
-      select id, created_at, student_text, topic_text, mode, status, feedback
+      select id, created_at, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_created_at, student_text, topic_text, mode, status, feedback
       from checks
-      where (created_at, id) < (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)
+      where (created_at, id) < (${cursor.createdAt}::text::timestamptz, ${cursor.id}::uuid)
       order by created_at desc, id desc
       limit ${fetchLimit}
     `;
@@ -126,10 +143,10 @@ async function queryChecks(sql, { mode, direction, cursor, fetchLimit }) {
 
   if (direction === "after" && mode) {
     return sql`
-      select id, created_at, student_text, topic_text, mode, status, feedback
+      select id, created_at, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_created_at, student_text, topic_text, mode, status, feedback
       from checks
       where mode = ${mode}
-        and (created_at, id) > (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)
+        and (created_at, id) > (${cursor.createdAt}::text::timestamptz, ${cursor.id}::uuid)
       order by created_at asc, id asc
       limit ${fetchLimit}
     `;
@@ -137,9 +154,9 @@ async function queryChecks(sql, { mode, direction, cursor, fetchLimit }) {
 
   if (direction === "after") {
     return sql`
-      select id, created_at, student_text, topic_text, mode, status, feedback
+      select id, created_at, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_created_at, student_text, topic_text, mode, status, feedback
       from checks
-      where (created_at, id) > (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)
+      where (created_at, id) > (${cursor.createdAt}::text::timestamptz, ${cursor.id}::uuid)
       order by created_at asc, id asc
       limit ${fetchLimit}
     `;
@@ -147,7 +164,7 @@ async function queryChecks(sql, { mode, direction, cursor, fetchLimit }) {
 
   if (mode) {
     return sql`
-      select id, created_at, student_text, topic_text, mode, status, feedback
+      select id, created_at, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_created_at, student_text, topic_text, mode, status, feedback
       from checks
       where mode = ${mode}
       order by created_at desc, id desc
@@ -156,7 +173,7 @@ async function queryChecks(sql, { mode, direction, cursor, fetchLimit }) {
   }
 
   return sql`
-    select id, created_at, student_text, topic_text, mode, status, feedback
+    select id, created_at, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_created_at, student_text, topic_text, mode, status, feedback
     from checks
     order by created_at desc, id desc
     limit ${fetchLimit}

@@ -24,7 +24,7 @@ function teacherPageHref(filter, cursorKey, check) {
     params.set("mode", filter);
   }
   if (cursorKey && check) {
-    params.set(cursorKey, `${check.createdAt},${check.id}`);
+    params.set(cursorKey, `${check.cursorCreatedAt},${check.id}`);
   }
   const query = params.toString();
   return query ? `/teacher?${query}` : "/teacher";
