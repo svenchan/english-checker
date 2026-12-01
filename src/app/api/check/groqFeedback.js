@@ -6,9 +6,17 @@ import { parseRetryAfterSeconds } from "../../../lib/retryAfter.js";
 
 export const GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions";
 
-// Same Groq key and JSON object mode as the primary. A different family, so a
-// gpt-oss-20b outage can still return feedback the existing validator accepts.
-export const FALLBACK_GROQ_MODEL = "llama-3.3-70b-versatile";
+// Same Groq key and JSON object mode as the primary. Same gpt-oss family
+// (a bigger model): this covers a 20b-specific outage or a 20b JSON failure,
+// not a family-wide outage.
+export const FALLBACK_GROQ_MODEL = "openai/gpt-oss-120b";
+
+// Test switch. Ignored when VERCEL_ENV is production.
+export function shouldForceFallback(env) {
+  if (!env || typeof env !== "object") return false;
+  if (env.VERCEL_ENV === "production") return false;
+  return env.FORCE_GROQ_FALLBACK === "1";
+}
 
 // Groq spend limits: HTTP 400 and error.code "blocked_api_access".
 // https://console.groq.com/docs/spend-limits
@@ -198,6 +206,7 @@ function spendLimitResult(usedFallback) {
  * on the same API key. A 429 is returned as-is so we do not add load.
  * HTTP 400 blocked_api_access is the organisation spend limit. Every key is
  * blocked, so the fallback model is not called.
+ * FORCE_GROQ_FALLBACK=1 skips the primary call unless VERCEL_ENV is production.
  */
 export async function fetchGroqFeedback({
   apiKey,
@@ -206,29 +215,35 @@ export async function fetchGroqFeedback({
   primaryModel = GROQ_SETTINGS.model,
   fallbackModel = FALLBACK_GROQ_MODEL,
   settings = GROQ_SETTINGS,
-  systemMessage = SYSTEM_MESSAGE
+  systemMessage = SYSTEM_MESSAGE,
+  env = process.env
 } = {}) {
   const shared = { fetchImpl, apiKey, prompt, settings, systemMessage };
-  const primary = await attemptModel({ ...shared, model: primaryModel });
-  if (primary.ok) {
-    return {
-      ok: true,
-      parsed: primary.parsed,
-      model: primary.model,
-      usedFallback: false,
-      promptTokens: primary.promptTokens,
-      completionTokens: primary.completionTokens
-    };
+
+  if (shouldForceFallback(env)) {
+    console.info("Primary Groq model skipped by FORCE_GROQ_FALLBACK");
+  } else {
+    const primary = await attemptModel({ ...shared, model: primaryModel });
+    if (primary.ok) {
+      return {
+        ok: true,
+        parsed: primary.parsed,
+        model: primary.model,
+        usedFallback: false,
+        promptTokens: primary.promptTokens,
+        completionTokens: primary.completionTokens
+      };
+    }
+    if (primary.rateLimited) {
+      return {
+        ok: false,
+        rateLimited: true,
+        retryAfterSeconds: primary.retryAfterSeconds,
+        usedFallback: false
+      };
+    }
+    if (primary.spendLimited) return spendLimitResult(false);
   }
-  if (primary.rateLimited) {
-    return {
-      ok: false,
-      rateLimited: true,
-      retryAfterSeconds: primary.retryAfterSeconds,
-      usedFallback: false
-    };
-  }
-  if (primary.spendLimited) return spendLimitResult(false);
 
   const fallback = await attemptModel({ ...shared, model: fallbackModel });
   if (fallback.ok) {

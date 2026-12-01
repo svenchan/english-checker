@@ -9,7 +9,7 @@ import {
 
 test("metric fields keep model ids and counts, and drop anything else", () => {
   assert.equal(metricModel("openai/gpt-oss-20b"), "openai/gpt-oss-20b");
-  assert.equal(metricModel("llama-3.3-70b-versatile"), "llama-3.3-70b-versatile");
+  assert.equal(metricModel("openai/gpt-oss-120b"), "openai/gpt-oss-120b");
   assert.equal(metricModel("openai/gpt-oss-20b-20251112"), "openai/gpt-oss-20b-20251112");
   assert.equal(metricModel("a student wrote a sentence"), null);
   assert.equal(metricModel(""), null);
@@ -53,7 +53,7 @@ test("metricsFromGroq records the answering model, fallback, and usage", () => {
     metricsFromGroq(
       {
         ok: true,
-        model: "llama-3.3-70b-versatile",
+        model: "openai/gpt-oss-120b",
         usedFallback: true,
         promptTokens: 188,
         completionTokens: 51
@@ -63,7 +63,7 @@ test("metricsFromGroq records the answering model, fallback, and usage", () => {
     ),
     {
       durationMs: 250,
-      model: "llama-3.3-70b-versatile",
+      model: "openai/gpt-oss-120b",
       usedFallback: true,
       promptTokens: 188,
       completionTokens: 51
@@ -75,7 +75,7 @@ test("metricsFromGroq records the answering model, fallback, and usage", () => {
       {
         ok: false,
         usedFallback: true,
-        model: "llama-3.3-70b-versatile",
+        model: "openai/gpt-oss-120b",
         promptTokens: 9,
         completionTokens: 1
       },

@@ -141,7 +141,7 @@ describe("POST /api/check metrics passed to saveCheck", { concurrency: 1 }, () =
     assert.equal(savedChecks.length, 1);
     assert.equal(saved.status, "ok");
     assert.equal(saved.model, FALLBACK_GROQ_MODEL);
-    assert.equal(saved.model, "llama-3.3-70b-versatile");
+    assert.equal(saved.model, "openai/gpt-oss-120b");
     assert.notEqual(saved.model, GROQ_SETTINGS.model);
     assert.equal(saved.usedFallback, true);
     assert.equal(saved.promptTokens, 188);

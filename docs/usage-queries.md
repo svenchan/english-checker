@@ -129,7 +129,7 @@ order by day_jst desc nulls last;
 
 `prompt_tokens` is input. `completion_tokens` is output. `sum` skips NULL, so a missing count adds nothing. `checks_without_token_counts` is rows where both counts are NULL. Unrecorded usage is absent from the estimate.
 
-`estimated_cost_usd` is an estimate. It prices every stored token at the `openai/gpt-oss-20b` list rates: **$0.075 per 1,000,000 input tokens** and **$0.30 per 1,000,000 output tokens**. Tokens from any other model, including the fallback `llama-3.3-70b-versatile`, are priced at those same rates in this estimate. This is not a Groq invoice. `cost_basis` repeats that label on every result row.
+`estimated_cost_usd` is an estimate. It prices every stored token at the `openai/gpt-oss-20b` list rates: **$0.075 per 1,000,000 input tokens** and **$0.30 per 1,000,000 output tokens**. Tokens from any other model, including the fallback `openai/gpt-oss-120b`, are priced at those same rates in this estimate. This is not a Groq invoice. `cost_basis` repeats that label on every result row.
 
 ```sql
 -- Read-only. Does not select student_text or topic_text.

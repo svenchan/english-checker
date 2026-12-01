@@ -67,8 +67,15 @@ Set these on the server. Do not commit them.
 | `ALERT_GITHUB_REPO` | `owner/repo` for the issue. Unset uses `svenchan/english-checker`. |
 | `CRON_SECRET` | Bearer secret for `GET` or `POST /api/alerts/test` and for `GET /api/alerts/digest`. Unset means those endpoints return 503. Vercel sends this bearer when it runs the digest cron. |
 | `VERCEL_ENV` | Set by Vercel. It is the environment name in the issue title. It is not a secret. |
+| `FORCE_GROQ_FALLBACK` | Test-only. Set to `1` on a Preview deployment to skip the primary Groq model. Ignored when `VERCEL_ENV` is `production`. Remove it after testing. |
 
 `CRON_SECRET` is a random string you choose. It is not the GitHub token. Use a different value for each.
+
+## Forcing the fallback on Preview
+
+`FORCE_GROQ_FALLBACK` is a Preview-only, test-only switch. Set it to `1` on a Preview deployment to skip the primary Groq model and call the fallback `openai/gpt-oss-120b` on the same API key. The saved check has `used_fallback` true.
+
+The switch is ignored when `VERCEL_ENV` is `production`. Do not set it on Production. Remove `FORCE_GROQ_FALLBACK` after testing.
 
 ## Create the fine-grained token
 
