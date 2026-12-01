@@ -22,7 +22,7 @@ Practice mode keeps the topic optional. Test mode assigns a topic, runs a 5-minu
 |---|---|
 | `/` | Student checker (practice and test) |
 | `/login` | Teacher sign-in. A successful form post sets the session cookie and redirects to `/teacher` |
-| `/teacher` | Last 20 checks, filtered with `?mode=all\|practice\|test` |
+| `/teacher` | Checks 20 per page, filtered with `?mode=all\|practice\|test`. `?before=` shows the older page and `?after=` shows the newer page |
 
 `/teacher` requires a valid `teacher_session` cookie when `DATABASE_URL` is set. Anyone else is redirected to `/login`.
 

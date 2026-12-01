@@ -13,12 +13,31 @@ const FILTERS = [
   { id: CHECKER_MODES.TEST, label: "タイムアタック" }
 ];
 
+const pagerLinkClass =
+  "text-xs font-medium text-blue-600 hover:text-blue-800 whitespace-nowrap";
+const pagerDisabledClass =
+  "text-xs font-medium text-gray-400 cursor-not-allowed whitespace-nowrap";
+
+function teacherPageHref(filter, cursorKey, check) {
+  const params = new URLSearchParams();
+  if (filter === CHECKER_MODES.PRACTICE || filter === CHECKER_MODES.TEST) {
+    params.set("mode", filter);
+  }
+  if (cursorKey && check) {
+    params.set(cursorKey, `${check.cursorCreatedAt},${check.id}`);
+  }
+  const query = params.toString();
+  return query ? `/teacher?${query}` : "/teacher";
+}
+
 export function TeacherPageClient({
   checks,
   initialSelectedId,
   filter,
   loadError,
-  disabled
+  disabled,
+  hasOlder = false,
+  hasNewer = false
 }) {
   const [selectedId, setSelectedId] = useState(() => {
     if (initialSelectedId && checks.some((c) => c.id === initialSelectedId)) {
@@ -43,6 +62,9 @@ export function TeacherPageClient({
   );
 
   const headerMode = selectedCheck?.mode === CHECKER_MODES.TEST ? CHECKER_MODES.TEST : CHECKER_MODES.PRACTICE;
+  const newest = checks[0] ?? null;
+  const oldest = checks.length > 0 ? checks[checks.length - 1] : null;
+  const showPager = !disabled && !loadError && checks.length > 0;
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col h-screen">
@@ -53,7 +75,7 @@ export function TeacherPageClient({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="text-lg font-bold text-gray-900">提出履歴</h2>
-                <p className="text-xs text-gray-500 mt-0.5">直近20件</p>
+                <p className="text-xs text-gray-500 mt-0.5">提出一覧（20件ずつ）</p>
               </div>
               <div className="flex flex-col items-end gap-1">
                 <Link
@@ -108,6 +130,28 @@ export function TeacherPageClient({
               />
             )}
           </div>
+
+          {showPager ? (
+            <nav
+              aria-label="提出ページ"
+              className="shrink-0 border-t border-gray-200 px-3 py-2.5 flex items-center gap-3"
+            >
+              {hasOlder && oldest ? (
+                <Link href={teacherPageHref(filter, "before", oldest)} className={pagerLinkClass}>
+                  前の20件を表示
+                </Link>
+              ) : null}
+              {hasNewer && newest ? (
+                <Link href={teacherPageHref(filter, "after", newest)} className={`${pagerLinkClass} ml-auto`}>
+                  新しい20件
+                </Link>
+              ) : (
+                <button type="button" disabled className={`${pagerDisabledClass} ml-auto`}>
+                  新しい20件
+                </button>
+              )}
+            </nav>
+          ) : null}
         </aside>
 
         <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-white">
