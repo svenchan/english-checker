@@ -52,8 +52,7 @@ function loadEnvFile(envPath) {
 
 function loadEnvLocal() {
   // Prefer worktree .env.local, then main checkout (user may drop the key there).
-  loadEnvFile(resolve(ROOT, ".env.local")) ||
-    loadEnvFile(resolve(MAIN_REPO, ".env.local"));
+  if (!loadEnvFile(resolve(ROOT, ".env.local"))) loadEnvFile(resolve(MAIN_REPO, ".env.local"));
 }
 
 loadEnvLocal();

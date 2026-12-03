@@ -14,10 +14,11 @@ function normalizeWhitespace(str = "") {
 
 function stripHtmlTags(str) {
   return str
-    .replace(
-      SCRIPT_STYLE_CONTENT_REGEX,
-      (_, leading = "", _tagBlock = "", _tagName = "", trailing = "") => `${leading}${trailing}`
-    )
+    .replace(SCRIPT_STYLE_CONTENT_REGEX, (...parts) => {
+      const leading = parts[1] ?? "";
+      const trailing = parts[4] ?? "";
+      return `${leading}${trailing}`;
+    })
     .replace(HTML_TAG_REGEX, " ");
 }
 

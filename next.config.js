@@ -1,5 +1,3 @@
-const isDev = process.env.NODE_ENV !== "production";
-
 const securityHeaders = [
 	{
 		key: "Referrer-Policy",
