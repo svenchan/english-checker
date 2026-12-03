@@ -37,18 +37,24 @@ function logCode(label, error) {
   console.error(label, code);
 }
 
+/**
+ * A plain object is the only shape that can hold contentEvaluation.
+ * An array or a non-object string is a corrupted value: treat it as empty
+ * so the caller does not crash and does not reuse a cache that is not there.
+ * A JSON string is accepted only when it parses to a plain object.
+ */
 export function feedbackObject(value) {
-  if (!value) return {};
   if (typeof value === "string") {
     try {
       const parsed = JSON.parse(value);
-      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
     } catch {
       return {};
     }
+    return {};
   }
-  if (typeof value === "object" && !Array.isArray(value)) return value;
-  return {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return value;
 }
 
 export function sameTopic(stored, normalized) {
@@ -70,6 +76,7 @@ export async function readCheckForContentEval(id) {
       limit 1
     `;
     const row = Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+    if (row) row.feedback = feedbackObject(row.feedback);
     return { configured: true, row, error: false };
   } catch (error) {
     logCode(READ_FAILED_LOG, error);
@@ -87,13 +94,17 @@ export async function mergeContentEvaluation(id, text, topicText, evaluation) {
   if (!sql || !isContentEvalId(id)) return false;
 
   try {
-    const patch = JSON.stringify({ contentEvaluation: evaluation });
+    // sql.json sends one jsonb object (same as saveCheck). A pre-stringified
+    // JSON text is encoded again, and `object || jsonb string` stores an array.
+    // Only an object column is merged, so a corrupted array is left unchanged.
     const rows = await sql`
       update checks
-      set feedback = coalesce(feedback, '{}'::jsonb) || ${patch}::jsonb
+      set feedback = feedback || ${sql.json({ contentEvaluation: evaluation })}
       where id = ${id}::uuid
         and student_text = ${text}
         and topic_text is not distinct from ${topicText}
+        and status = 'ok'
+        and jsonb_typeof(feedback) = 'object'
       returning id
     `;
     return Array.isArray(rows) && rows.length > 0;

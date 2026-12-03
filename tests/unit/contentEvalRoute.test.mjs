@@ -140,6 +140,7 @@ function createCheckDb(initialRows = []) {
     }
     return [];
   };
+  sql.json = (value) => ({ type: 3802, value });
   return {
     sql,
     calls,
@@ -340,6 +341,24 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
     assert.equal(db.calls.some((call) => call.text.includes("update")), false);
   });
 
+  test("array feedback is not a cache hit and does not throw", async () => {
+    const db = createCheckDb([
+      readyRow({
+        feedback: [{ mistakes: [], overallScore: 80 }, "{\"contentEvaluation\":{\"onTopic\":\"yes\"}}"]
+      })
+    ]);
+    setContentEvalSql(db.sql);
+    const response = await POST(contentRequest({
+      text: LONG_TEXT,
+      topicText: TOPIC,
+      submissionId: CHECK_ID
+    }));
+    const body = await response.json();
+    assert.equal(response.status, HTTP_STATUS.OK);
+    assert.equal(body.contentEvaluation.onTopic, "yes");
+    assert.equal(fetchCalls.length, 1);
+  });
+
   test("a check id that does not match the text does not call Groq", async () => {
     const db = createCheckDb([readyRow({ student_text: "I like dogs." })]);
     setContentEvalSql(db.sql);
@@ -432,11 +451,17 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
     assert.equal(response.status, HTTP_STATUS.OK);
     const update = db.calls.find((call) => call.text.includes("update"));
     assert.ok(update, "expected an update");
-    const patch = JSON.parse(update.values[0]);
-    assert.equal(patch.contentEvaluation.onTopic, "yes");
+    const patch = update.values[0];
+    assert.equal(typeof patch, "object");
+    assert.equal(typeof patch.value, "object");
+    assert.notEqual(typeof patch, "string");
+    assert.equal(patch.type, 3802);
+    assert.equal(patch.value.contentEvaluation.onTopic, "yes");
     assert.equal(update.values[1], CHECK_ID);
     assert.equal(update.values[2], LONG_TEXT);
     assert.equal(update.values[3], TOPIC);
     assert.equal(update.text.includes("is not distinct from"), true);
+    assert.equal(update.text.includes("jsonb_typeof(feedback) = 'object'"), true);
+    assert.equal(update.text.includes("status = 'ok'"), true);
   });
 });
