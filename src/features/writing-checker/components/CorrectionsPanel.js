@@ -144,7 +144,7 @@ export function CorrectionsPanel({
     if (!selectedMistakeId || !panelRef.current) return;
     const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function"
       ? CSS.escape(selectedMistakeId)
-      : String(selectedMistakeId).replace(/"/g, '\\"');
+      : String(selectedMistakeId).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
     const card = panelRef.current.querySelector(`[data-mistake-card="${escaped}"]`);
     const scroller = panelRef.current.querySelector("[data-corrections-scroll]");
     if (!card || !scroller) return;
