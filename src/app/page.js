@@ -42,7 +42,7 @@ export default function Page() {
     if (!root || !mistakeId) return;
     const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function"
       ? CSS.escape(mistakeId)
-      : String(mistakeId).replace(/"/g, '\\"');
+      : String(mistakeId).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
     const target = root.querySelector(`[data-mistake-id="${escaped}"]`);
     target?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, []);
