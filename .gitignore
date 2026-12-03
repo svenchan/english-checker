@@ -5,3 +5,4 @@ node_modules
 .env*.local
 *.tsbuildinfo
 artifacts/
+next-env.d.ts
