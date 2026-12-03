@@ -4,38 +4,59 @@ import assert from "node:assert/strict";
 const {
   SYSTEM_MESSAGE,
   SYSTEM_MESSAGE_VARIANTS,
+  CONTENT_EVAL_SYSTEM_MESSAGE,
+  CONTENT_EVAL_GROQ_SETTINGS,
   buildCheckPrompt,
+  buildContentEvalPrompt,
   GROQ_SETTINGS
 } = await import("../../src/config/prompts.js");
 
-test("includes topic section when topic text is provided", () => {
-  const prompt = buildCheckPrompt("Sample text.", "My hobby");
-  assert.ok(prompt.includes("<topic>My hobby</topic>"), "topic label missing");
+test("grammar prompt contains the student text and not the topic or PREP", () => {
+  const prompt = buildCheckPrompt("Sample text.", "My hobby", { includePrepFeedback: true });
   assert.ok(prompt.includes("<student_text>"), "student text wrapper missing");
   assert.ok(prompt.includes("Sample text."), "student text missing");
-});
-
-test("omits topic section when topic is null", () => {
-  const prompt = buildCheckPrompt("Sample text.", null);
   assert.equal(prompt.includes("<topic>"), false);
+  assert.equal(prompt.includes("My hobby"), false);
+  assert.equal(prompt.includes("topicFeedback"), false);
+  assert.equal(prompt.includes("prepChecklist"), false);
+  assert.equal(prompt.includes("point="), false);
 });
 
-test("describes topicFeedback output requirements", () => {
-  const prompt = buildCheckPrompt("Sample text.", "My hobby");
-  assert.ok(prompt.includes("topicFeedback"), "topicFeedback instructions missing");
-  assert.ok(prompt.includes("prepChecklist"), "prepChecklist instructions missing");
-  assert.ok(prompt.includes("point="), "PREP field guidance missing");
-  assert.ok(prompt.includes("reason="), "reason guidance missing");
-  assert.ok(prompt.includes("evidence="), "evidence guidance missing");
-  assert.ok(prompt.includes("pointSummary="), "pointSummary guidance missing");
-  assert.ok(prompt.includes("Japanese"), "student-facing values should stay Japanese");
+test("content eval prompt includes the topic and the student text", () => {
+  const prompt = buildContentEvalPrompt("I like soccer.", "What is your hobby?");
+  assert.ok(prompt.includes("<topic>"), "topic wrapper missing");
+  assert.ok(prompt.includes("What is your hobby?"), "topic text missing");
+  assert.ok(prompt.includes("<student_text>"), "student text wrapper missing");
+  assert.ok(prompt.includes("I like soccer."), "student text missing");
+  assert.equal(prompt.includes("topicFeedback"), false);
+  assert.equal(prompt.includes("prepChecklist"), false);
+  assert.equal(prompt.includes("point="), false);
+  assert.equal(prompt.includes("PREP"), false);
 });
 
-test("omits PREP instructions when includePrepFeedback is false", () => {
-  const prompt = buildCheckPrompt("Sample text.", "My hobby", { includePrepFeedback: false });
-  assert.equal(prompt.includes("<topic>"), false);
-  assert.equal(prompt.includes("prepChecklist"), false, "Prompt should omit PREP checklist instructions");
-  assert.equal(prompt.includes("topicFeedback"), false, "Prompt should omit topicFeedback guidance");
+test("content eval system message judges content in English and keeps values Japanese", () => {
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.startsWith("You are an English writing teacher"));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("easy Japanese"));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("Do not comment on grammar"));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("Do not use PREP"));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("Do not rewrite"));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("model essay"));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("<student_text>"));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes('"onTopic"'));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("vaguePoints"));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("missingPoints"));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("suggestions"));
+  assert.equal(CONTENT_EVAL_SYSTEM_MESSAGE.includes("prepChecklist"), false);
+  assert.equal(CONTENT_EVAL_SYSTEM_MESSAGE.includes("topicFeedback"), false);
+});
+
+test("content eval uses the grammar model with a 1500 token ceiling", () => {
+  assert.equal(CONTENT_EVAL_GROQ_SETTINGS.model, GROQ_SETTINGS.model);
+  assert.equal(CONTENT_EVAL_GROQ_SETTINGS.model, "openai/gpt-oss-20b");
+  assert.equal(CONTENT_EVAL_GROQ_SETTINGS.reasoning_effort, "low");
+  assert.equal(CONTENT_EVAL_GROQ_SETTINGS.max_tokens, 1500);
+  assert.deepEqual(CONTENT_EVAL_GROQ_SETTINGS.response_format, { type: "json_object" });
+  assert.equal(CONTENT_EVAL_GROQ_SETTINGS.temperature, GROQ_SETTINGS.temperature);
 });
 
 test("system message is English rules with Japanese explanations and skips server-owned surface rules", () => {

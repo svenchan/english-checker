@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { enqueue } from "./queue";
 import { fetchGroqFeedback } from "./groqFeedback";
@@ -12,7 +11,8 @@ import { MAX_CHAR_COUNT } from "@/features/writing-checker/constants";
 import { sanitizeInput } from "@/lib/sanitize";
 import { normalizeTopicText } from "@/lib/normalizeTopicText";
 import { CHECKER_MODES, TEST_MODE, buildTooShortFeedback } from "@/config/testMode";
-import { countEffectiveWords, countSentences } from "@/lib/wordCount";
+import { countEffectiveWords } from "@/lib/wordCount";
+import { attachGuestCookie, getGuestSession } from "@/lib/guestSession";
 import {
   CHECK_RATE_LIMIT_SECONDS,
   releaseCheckRateLimit,
@@ -30,17 +30,6 @@ import { scheduleCheckAlerts } from "@/lib/alerts";
 export const maxDuration = 300;
 
 const CLASS11_API_KEY = process.env.GROQ_API_KEY_11;
-const GUEST_SESSION_COOKIE = "wc_session_id";
-const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30; // 30 days
-
-function getGuestSession(req) {
-  const sessionCookie = req.cookies?.get?.(GUEST_SESSION_COOKIE)?.value;
-  const sessionId = sessionCookie || randomUUID();
-  return {
-    sessionId,
-    shouldSetCookie: !sessionCookie
-  };
-}
 
 function dailyCapResponse() {
   return NextResponse.json(
@@ -66,21 +55,6 @@ function rateLimitedResponse(retryAfterSeconds) {
 async function releaseAcquiredSlot(slot) {
   if (!slot?.acquired) return;
   await releaseCheckRateLimit(slot.sessionId, slot.previousCheckedAt);
-}
-
-function attachGuestCookie(response, sessionInfo) {
-  if (!response || !sessionInfo?.sessionId) return;
-  try {
-    response.cookies.set(GUEST_SESSION_COOKIE, sessionInfo.sessionId, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: COOKIE_MAX_AGE_SECONDS
-    });
-  } catch (error) {
-    console.error("Failed to attach guest session cookie:", error);
-  }
 }
 
 export async function POST(req) {
@@ -144,11 +118,6 @@ export async function POST(req) {
       }
 
       const wordCount = countEffectiveWords(text);
-      const sentenceCount = countSentences(text);
-      const hasTopicContext = Boolean(topicText);
-      const meetsPrepThreshold = wordCount >= 25 && sentenceCount >= 3;
-      const shouldApplyPrepRule = isTestMode || hasTopicContext;
-      const shouldIncludePrepFeedback = shouldApplyPrepRule && meetsPrepThreshold;
 
       if (isTestMode && wordCount < TEST_MODE.minWords) {
         const tooShortFeedback = buildTooShortFeedback(topicText);
@@ -174,9 +143,7 @@ export async function POST(req) {
         return rateLimitedResponse(rateLimit.retryAfterSeconds);
       }
 
-      const prompt = buildCheckPrompt(text, topicText, {
-        includePrepFeedback: shouldIncludePrepFeedback
-      });
+      const prompt = buildCheckPrompt(text);
 
       // Validation, too_short, and the per-session limit returned above, so
       // they do not take a daily slot. A Groq failure below keeps the slot.
@@ -224,7 +191,7 @@ export async function POST(req) {
         }
 
         let parsedFeedback = validateAndFixResponse(groqResult.parsed, {
-          expectTopicFeedback: shouldIncludePrepFeedback
+          expectTopicFeedback: false
         });
         parsedFeedback.mode = requestedMode;
         parsedFeedback.status = "ok";

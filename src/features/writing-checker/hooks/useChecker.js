@@ -24,6 +24,7 @@ export function useChecker() {
   const [studentText, setStudentText] = useState("");
   const [isChecking, setIsChecking] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [submissionId, setSubmissionId] = useState(null);
   const [checkError, setCheckError] = useState("");
   const checkingRef = useRef(false);
   const cooldownSnapshot = useSyncExternalStore(
@@ -48,6 +49,7 @@ export function useChecker() {
     checkingRef.current = true;
     setIsChecking(true);
     setFeedback(null);
+    setSubmissionId(null);
     setCheckError("");
 
     try {
@@ -59,12 +61,14 @@ export function useChecker() {
       };
       const parsed = await submitWritingCheck(payload);
       const feedbackPayload = parsed?.feedback ?? parsed;
+      const nextSubmissionId = typeof parsed?.submissionId === "string" ? parsed.submissionId : null;
       const success = interpretCheckSuccess(parsed);
       if (success.cooldownUntil) {
         persistCheckCooldown(browserStorage(), { until: success.cooldownUntil, message: "" });
       } else {
         clearCheckCooldown(browserStorage());
       }
+      setSubmissionId(nextSubmissionId);
       setFeedback(feedbackPayload);
       return feedbackPayload;
     } catch (err) {
@@ -89,6 +93,7 @@ export function useChecker() {
   const reset = () => {
     setStudentText("");
     setFeedback(null);
+    setSubmissionId(null);
   };
 
   return {
@@ -96,6 +101,7 @@ export function useChecker() {
     setStudentText,
     isChecking,
     feedback,
+    submissionId,
     checkError: visibleError,
     cooldown,
     checkWriting,

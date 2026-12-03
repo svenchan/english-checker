@@ -195,7 +195,7 @@ The thresholds are constants in one place. The digest posts when any one of them
 | `cap_80` | The reserved count is at least 80% of the effective cap, including exactly 80%. For a cap of 2000, that is 1600. For a cap of 10, that is 8. The comparison is the same integer rule as the per-check `cap_80` alert. |
 | `reservation_gap` | The reserved count exceeds the saved checks by more than 5 and by more than 10% of the saved checks. Saved checks are every `checks` row for that day, including `too_short`. |
 
-`reservation_gap` is a possible failure pattern: slots were reserved and the matching rows were not saved. An excess of exactly 5, or exactly 10%, does not post. When no checks were saved, the ratio is not zero, so a reserved count above 5 posts and a reserved count of 5 does not.
+`reservation_gap` is a possible failure pattern: slots were reserved and the matching rows were not saved. An excess of exactly 5, or exactly 10%, does not post. When no checks were saved, the ratio is not zero, so a reserved count above 5 posts and a reserved count of 5 does not. Content evaluation also reserves a daily slot and does not insert a new `checks` row, so a day with many 「内容」 opens can trip this condition even when every grammar check was saved.
 
 `too_short` does not take a daily slot, so it does not by itself trip a condition.
 
