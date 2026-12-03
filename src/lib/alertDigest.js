@@ -55,9 +55,13 @@ const DIGEST_REASONS = new Set([
 ]);
 
 const MISSING_TABLE = "42P01";
+const UNDEFINED_COLUMN = "42703";
+const MISSING_CONTENT_EVAL_COLUMN_LOG =
+  "content_eval_count is missing; digest treats it as 0";
 
 let clock = () => new Date();
 let sqlOverride = null;
+let loggedMissingContentEvalColumn = false;
 
 export function setDigestClock(nextClock) {
   if (typeof nextClock === "function") {
@@ -75,6 +79,7 @@ export function setDigestSql(sql) {
 export function resetDigest() {
   clock = () => new Date();
   sqlOverride = null;
+  loggedMissingContentEvalColumn = false;
 }
 
 export function isDigestDay(value) {
@@ -108,6 +113,20 @@ function logDigestFailure(error, context) {
 
 function isMissingTable(error) {
   return Boolean(error && typeof error === "object" && String(error.code) === MISSING_TABLE);
+}
+
+function isMissingContentEvalColumn(error) {
+  if (!error || typeof error !== "object") return false;
+  if (String(error.code) !== UNDEFINED_COLUMN) return false;
+  if (error.column === "content_eval_count") return true;
+  const message = typeof error.message === "string" ? error.message : "";
+  return message.includes("content_eval_count");
+}
+
+function noteMissingContentEvalColumn() {
+  if (loggedMissingContentEvalColumn) return;
+  console.error(MISSING_CONTENT_EVAL_COLUMN_LOG);
+  loggedMissingContentEvalColumn = true;
 }
 
 function readSafeInt(value) {
@@ -186,6 +205,7 @@ function emptyStats(cap) {
     estimated_cost_usd: "0.000000",
     cost_basis: DIGEST_COST_BASIS,
     reserved: null,
+    content_eval_count: 0,
     cap
   };
 }
@@ -242,6 +262,9 @@ export function sanitizeDigestStats(input, { reserved } = {}) {
   } else {
     stats.reserved = readSafeInt(reserved);
   }
+  const contentEval = readCountField(source, "content_eval_count");
+  if (!contentEval.ok) return null;
+  stats.content_eval_count = contentEval.value;
   return stats;
 }
 
@@ -253,9 +276,10 @@ function capReached(reserved, cap) {
   );
 }
 
-function reservationGap(reserved, checks) {
+function reservationGap(reserved, checks, contentEvalCount = 0) {
   if (reserved == null) return false;
-  const excess = BigInt(reserved) - BigInt(checks);
+  const evalCount = contentEvalCount == null ? 0 : contentEvalCount;
+  const excess = BigInt(reserved) - BigInt(evalCount) - BigInt(checks);
   if (excess <= BigInt(DIGEST_THRESHOLDS.gapCountGreaterThan)) return false;
   return (
     excess * BigInt(DIGEST_THRESHOLDS.gapDenominator) >
@@ -276,7 +300,9 @@ export function evaluateDigestConditions(input) {
     tripped.push("slow_check");
   }
   if (capReached(stats.reserved, stats.cap)) tripped.push("cap_80");
-  if (reservationGap(stats.reserved, stats.checks)) tripped.push("reservation_gap");
+  if (reservationGap(stats.reserved, stats.checks, stats.content_eval_count)) {
+    tripped.push("reservation_gap");
+  }
   return tripped;
 }
 
@@ -291,9 +317,15 @@ function formatTokens(value) {
   return parsed == null ? "0" : parsed.toString();
 }
 
+function grammarReservations(stats) {
+  if (stats.reserved == null) return null;
+  return stats.reserved - (stats.content_eval_count ?? 0);
+}
+
 function reservationExcess(stats) {
-  if (stats.reserved == null) return "unknown";
-  return String(stats.reserved - stats.checks);
+  const grammar = grammarReservations(stats);
+  if (grammar == null) return "unknown";
+  return String(grammar - stats.checks);
 }
 
 export function buildDigestIssueTitle(input) {
@@ -339,6 +371,7 @@ export function buildDigestIssueBody(input) {
   lines.push(`estimated_cost_usd: ${stats.estimated_cost_usd}`);
   lines.push(`cost_basis: ${DIGEST_COST_BASIS}`);
   lines.push(`reserved: ${stats.reserved == null ? "unknown" : String(stats.reserved)}`);
+  lines.push(`content_eval_count: ${stats.content_eval_count}`);
   lines.push(`cap: ${stats.cap}`);
   lines.push(`reservation_excess: ${reservationExcess(stats)}`);
   return lines.join("\n");
@@ -348,6 +381,67 @@ async function resolveDigestSql() {
   if (sqlOverride) return sqlOverride;
   if (!isDatabaseConfigured()) return null;
   return getSql();
+}
+
+function reservationFromRows(reservedRows, contentEvalCount) {
+  if (!Array.isArray(reservedRows) || reservedRows.length === 0) {
+    return { ok: true, reserved: 0, contentEvalCount: contentEvalCount ?? 0 };
+  }
+  const reserved = readSafeInt(reservedRows[0]?.reserved);
+  if (reserved == null) {
+    logDigestFailure(null, "cap");
+    return { ok: false, reason: "error" };
+  }
+  if (contentEvalCount != null) {
+    return { ok: true, reserved, contentEvalCount };
+  }
+  const read = readCountField(reservedRows[0], "content_eval_count");
+  if (!read.ok) {
+    logDigestFailure(null, "cap");
+    return { ok: false, reason: "error" };
+  }
+  return { ok: true, reserved, contentEvalCount: read.value };
+}
+
+/**
+ * `count` is every Groq reservation. `content_eval_count` is the subset
+ * that were content evaluations. A missing column is 0, logged once.
+ */
+async function readDailyReservation(sql, day) {
+  try {
+    const reservedRows = await sql`
+      select daily_check_counts.count as reserved,
+             daily_check_counts.content_eval_count as content_eval_count
+      from public.daily_check_counts
+      where daily_check_counts.day = ${day}::date
+    `;
+    return reservationFromRows(reservedRows);
+  } catch (error) {
+    if (isMissingTable(error)) {
+      console.error("daily_check_counts is missing; digest cap is unknown");
+      return { ok: true, reserved: null, contentEvalCount: 0 };
+    }
+    if (!isMissingContentEvalColumn(error)) {
+      logDigestFailure(error, "cap");
+      return { ok: false, reason: "error" };
+    }
+    noteMissingContentEvalColumn();
+    try {
+      const reservedRows = await sql`
+        select daily_check_counts.count as reserved
+        from public.daily_check_counts
+        where daily_check_counts.day = ${day}::date
+      `;
+      return reservationFromRows(reservedRows, 0);
+    } catch (retryError) {
+      if (isMissingTable(retryError)) {
+        console.error("daily_check_counts is missing; digest cap is unknown");
+        return { ok: true, reserved: null, contentEvalCount: 0 };
+      }
+      logDigestFailure(retryError, "cap");
+      return { ok: false, reason: "error" };
+    }
+  }
 }
 
 /**
@@ -400,29 +494,13 @@ export async function loadDigestStats(day, sql) {
   stats.cap = resolveDailyCheckCap();
 
   try {
-    const reservedRows = await sql`
-      select daily_check_counts.count as reserved
-      from public.daily_check_counts
-      where daily_check_counts.day = ${day}::date
-    `;
-    if (Array.isArray(reservedRows) && reservedRows.length > 0) {
-      const reserved = readSafeInt(reservedRows[0]?.reserved);
-      if (reserved == null) {
-        logDigestFailure(null, "cap");
-        return { ok: false, reason: "error" };
-      }
-      stats.reserved = reserved;
-    } else {
-      stats.reserved = 0;
-    }
+    const reserved = await readDailyReservation(sql, day);
+    if (!reserved.ok) return reserved;
+    stats.reserved = reserved.reserved;
+    stats.content_eval_count = reserved.contentEvalCount;
   } catch (error) {
-    if (isMissingTable(error)) {
-      console.error("daily_check_counts is missing; digest cap is unknown");
-      stats.reserved = null;
-    } else {
-      logDigestFailure(error, "cap");
-      return { ok: false, reason: "error" };
-    }
+    logDigestFailure(error, "cap");
+    return { ok: false, reason: "error" };
   }
 
   stats.estimated_cost_usd = estimateDigestCostUsd(stats.prompt_tokens, stats.completion_tokens);
@@ -455,8 +533,11 @@ function publicStats(input) {
     estimated_cost_usd: stats.estimated_cost_usd,
     cost_basis: DIGEST_COST_BASIS,
     reserved: stats.reserved,
+    content_eval_count: stats.content_eval_count,
     cap: stats.cap,
-    reservation_excess: stats.reserved == null ? null : stats.reserved - stats.checks
+    reservation_excess: grammarReservations(stats) == null
+      ? null
+      : grammarReservations(stats) - stats.checks
   };
 }
 

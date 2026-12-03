@@ -21,7 +21,7 @@ import {
   readCheckForContentEval,
   sameTopic
 } from "@/lib/contentEvaluationStore";
-import { tryReserveDailyCheck } from "@/lib/dailyCheckCap";
+import { tryReserveContentEvaluation } from "@/lib/dailyCheckCap";
 import { attachGuestCookie, getGuestSession } from "@/lib/guestSession";
 import { normalizeTopicText } from "@/lib/normalizeTopicText";
 import { parseRetryAfterSeconds } from "@/lib/retryAfter";
@@ -129,7 +129,7 @@ export async function POST(req) {
       }
     }
 
-    const dailyCap = await tryReserveDailyCheck();
+    const dailyCap = await tryReserveContentEvaluation();
     if (!dailyCap.allowed) {
       releaseSessionSlot();
       return finish(jsonError(ERRORS.DAILY_CAP_REACHED, HTTP_STATUS.SERVICE_UNAVAILABLE));

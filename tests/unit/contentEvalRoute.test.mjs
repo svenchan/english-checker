@@ -102,23 +102,25 @@ function installFetch(handler) {
 
 function createDailyCounts(cap = 2000) {
   const rows = new Map();
-  let calls = 0;
+  const texts = [];
   const sql = async (strings, ...values) => {
-    calls += 1;
+    const text = strings.join(" ");
+    texts.push(text);
     const day = String(values[0]);
     const limit = values[1] ?? cap;
     const current = rows.get(day) || 0;
     if (current < limit) {
       const next = current + 1;
       rows.set(day, next);
-      return [{ count: next }];
+      return [{ count: next, content_eval_count: text.includes("content_eval_count") ? next : 0 }];
     }
     return [];
   };
   return {
     sql,
+    texts,
     get calls() {
-      return calls;
+      return texts.length;
     }
   };
 }
@@ -377,7 +379,8 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
 
   test("the daily cap refuses the next call with only the Japanese message", async () => {
     process.env.DAILY_CHECK_CAP = "1";
-    setDailyCheckSql(createDailyCounts(1).sql);
+    const db = createDailyCounts(1);
+    setDailyCheckSql(db.sql);
     const first = await POST(contentRequest({ text: LONG_TEXT, topicText: TOPIC }, "guest-a"));
     assert.equal(first.status, HTTP_STATUS.OK);
     const second = await POST(contentRequest({ text: LONG_TEXT, topicText: TOPIC }, "guest-b"));
@@ -385,7 +388,23 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
     assert.equal(second.status, HTTP_STATUS.SERVICE_UNAVAILABLE);
     assert.deepEqual(body, { error: ERRORS.DAILY_CAP_REACHED });
     assert.equal(fetchCalls.length, 1);
+    assert.match(db.texts[0], /content_eval_count = daily_check_counts\.content_eval_count \+ 1/);
     assert.equal(JSON.stringify(body).includes("uniquecats"), false);
+  });
+
+  test("a failed Groq call keeps the reserved content-evaluation slot", async () => {
+    process.env.DAILY_CHECK_CAP = "1";
+    const db = createDailyCounts(1);
+    setDailyCheckSql(db.sql);
+    installFetch(() => jsonResponse(500, { error: { message: "upstream down" } }));
+    const first = await POST(contentRequest({ text: LONG_TEXT, topicText: TOPIC }, "guest-a"));
+    const fetchesAfterFailure = fetchCalls.length;
+    const second = await POST(contentRequest({ text: LONG_TEXT, topicText: TOPIC }, "guest-b"));
+    assert.equal(first.status, HTTP_STATUS.SERVER_ERROR);
+    assert.equal(second.status, HTTP_STATUS.SERVICE_UNAVAILABLE);
+    assert.equal(fetchesAfterFailure > 0, true);
+    assert.equal(fetchCalls.length, fetchesAfterFailure);
+    assert.equal(db.calls, 2);
   });
 
   test("a Groq spend limit returns only the Japanese message and does not call the fallback", async () => {

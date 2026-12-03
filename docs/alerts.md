@@ -177,7 +177,8 @@ For that day the digest counts:
 - the median, the maximum, and the 95th percentile of `duration_ms` (the percentile is `percentile_cont`, rounded to 0.1 ms; a day with no durations leaves these empty)
 - the sums of `prompt_tokens` and `completion_tokens`
 - an estimated cost
-- `daily_check_counts.count` for that day, next to the effective cap
+- `daily_check_counts.count` for that day, next to the effective cap. `count` is every Groq reservation: grammar checks and content evaluations
+- `daily_check_counts.content_eval_count`, how many of those reservations were content evaluations. A missing column is treated as 0 and logged once
 
 The estimated cost uses the same rates as the usage queries: **$0.075 per 1,000,000 input tokens** and **$0.30 per 1,000,000 output tokens**. The issue labels it `estimate`. It is not a Groq invoice. Tokens from the fallback model are priced at these same rates.
 
@@ -193,9 +194,9 @@ The thresholds are constants in one place. The digest posts when any one of them
 | `fallback` | The fallback count is 1 or more |
 | `slow_check` | Any `duration_ms` is 20000 or greater |
 | `cap_80` | The reserved count is at least 80% of the effective cap, including exactly 80%. For a cap of 2000, that is 1600. For a cap of 10, that is 8. The comparison is the same integer rule as the per-check `cap_80` alert. |
-| `reservation_gap` | The reserved count exceeds the saved checks by more than 5 and by more than 10% of the saved checks. Saved checks are every `checks` row for that day, including `too_short`. |
+| `reservation_gap` | Grammar reservations exceed the saved checks by more than 5 and by more than 10% of the saved checks. Grammar reservations are `count - content_eval_count`. Saved checks are every `checks` row for that day, including `too_short`. |
 
-`reservation_gap` is a possible failure pattern: slots were reserved and the matching rows were not saved. An excess of exactly 5, or exactly 10%, does not post. When no checks were saved, the ratio is not zero, so a reserved count above 5 posts and a reserved count of 5 does not. Content evaluation also reserves a daily slot and does not insert a new `checks` row, so a day with many 「内容」 opens can trip this condition even when every grammar check was saved.
+`reservation_gap` is a possible failure pattern: grammar slots were reserved and the matching rows were not saved. Content evaluations are inside `count` and also in `content_eval_count`, and they do not insert a `checks` row, so they are subtracted before the comparison. One hundred saved checks and fifty content evaluations (`count` 150, `content_eval_count` 50) do not post. A real gap still does: one hundred saved checks, fifty content evaluations, and `count` 161 leaves eleven grammar reservations unaccounted for. An excess of exactly 5, or exactly 10%, does not post. When no checks were saved, the ratio is not zero, so a grammar reservation count above 5 posts and a count of 5 does not. Before the `content_eval_count` column exists, the digest treats it as 0, so content evaluations still widen the gap until that migration is applied. `cap_80` still uses the full `count`, because the daily cap is the total of both kinds of call.
 
 `too_short` does not take a daily slot, so it does not by itself trip a condition.
 
