@@ -12,11 +12,15 @@ export const DEFAULT_DAILY_CHECK_CAP = 2000;
 
 const JST_TIME_ZONE = "Asia/Tokyo";
 const MISSING_DAILY_COUNT_TABLE = "42P01";
+const UNDEFINED_COLUMN = "42703";
 const MISSING_TABLE_LOG = "daily_check_counts is missing; allowing the check";
 const RESERVATION_FAILED_LOG = "daily check cap reservation failed; refusing the check";
+const MISSING_CONTENT_EVAL_COLUMN_LOG =
+  "content_eval_count is missing; reserving the daily slot without it";
 
 let clock = () => new Date();
 let sqlOverride = null;
+let loggedMissingContentEvalColumn = false;
 
 /**
  * Tests install a clock and a fake tagged-template client.
@@ -38,6 +42,7 @@ export function setDailyCheckSql(sql) {
 export function resetDailyCheckCap() {
   clock = () => new Date();
   sqlOverride = null;
+  loggedMissingContentEvalColumn = false;
 }
 
 /**
@@ -87,6 +92,14 @@ function isMissingDailyCountTable(error) {
   if (error.code) return false;
   const message = typeof error.message === "string" ? error.message : "";
   return /relation ["'](?:public\.)?daily_check_counts["'] does not exist/i.test(message);
+}
+
+function isMissingContentEvalColumn(error) {
+  if (!error || typeof error !== "object") return false;
+  if (String(error.code) !== UNDEFINED_COLUMN) return false;
+  if (error.column === "content_eval_count") return true;
+  const message = typeof error.message === "string" ? error.message : "";
+  return message.includes("content_eval_count");
 }
 
 async function databaseSql() {
@@ -143,6 +156,69 @@ export async function tryReserveDailyCheck() {
     if (isMissingDailyCountTable(error)) {
       console.error(MISSING_TABLE_LOG);
       return { allowed: true, reserved: false, reason: "missing_table", day, cap };
+    }
+    return refused(cap);
+  }
+}
+
+/**
+ * Reserve one shared daily slot and count it as a content evaluation.
+ * `count` is the cap total (grammar checks plus content evaluations).
+ * `content_eval_count` is the subset that were content evaluations.
+ * One statement does both, so a failure does not increment only one of them.
+ * Before the column exists, log once and reserve `count` only, the same
+ * statement /api/check uses. A Groq failure after this returns still keeps
+ * the slot, matching /api/check.
+ */
+export async function tryReserveContentEvaluation() {
+  const cap = resolveDailyCheckCap();
+  let day;
+  try {
+    day = jstCalendarDay(clock());
+  } catch {
+    return refused(cap);
+  }
+
+  if (!sqlOverride && !isDatabaseConfigured()) {
+    return { allowed: true, reserved: false, reason: "no_database", day, cap };
+  }
+
+  try {
+    const sql = sqlOverride || (await databaseSql());
+    const rows = await sql`
+      insert into daily_check_counts (day, count, content_eval_count)
+      values (${day}::date, 1, 1)
+      on conflict (day) do update
+        set count = daily_check_counts.count + 1,
+            content_eval_count = daily_check_counts.content_eval_count + 1
+      where daily_check_counts.count < ${cap}
+      returning count, content_eval_count
+    `;
+
+    if (Array.isArray(rows) && rows.length > 0) {
+      return {
+        allowed: true,
+        reserved: true,
+        reason: "reserved",
+        day,
+        cap,
+        count: rows[0]?.count ?? null,
+        contentEvalCount: rows[0]?.content_eval_count ?? null
+      };
+    }
+
+    return { allowed: false, reserved: false, reason: "cap", day, cap };
+  } catch (error) {
+    if (isMissingDailyCountTable(error)) {
+      console.error(MISSING_TABLE_LOG);
+      return { allowed: true, reserved: false, reason: "missing_table", day, cap };
+    }
+    if (isMissingContentEvalColumn(error)) {
+      if (!loggedMissingContentEvalColumn) {
+        console.error(MISSING_CONTENT_EVAL_COLUMN_LOG);
+        loggedMissingContentEvalColumn = true;
+      }
+      return tryReserveDailyCheck();
     }
     return refused(cap);
   }

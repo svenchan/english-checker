@@ -67,7 +67,7 @@ test("daily check counts are created only when the table is missing", () => {
 test("alert events are created only when the table is missing", () => {
   const rel = "supabase/migrations/20261130_alert_events.sql";
   const daily = "supabase/migrations/20261130_daily_check_counts.sql";
-  assert.equal(SCHEMA_MIGRATIONS.at(-1), rel);
+  assert.ok(SCHEMA_MIGRATIONS.includes(rel));
   assert.ok(SCHEMA_MIGRATIONS.indexOf(rel) > SCHEMA_MIGRATIONS.indexOf(daily));
   const sql = readFileSync(resolve(root, rel), "utf8");
   const lowered = sql.toLowerCase();
@@ -83,6 +83,23 @@ test("alert events are created only when the table is missing", () => {
   assert.equal(sqlDropsTable(sql, "sessions"), false);
   assert.equal(sqlDropsTable(sql, "daily_check_counts"), false);
   assert.equal(sqlDropsTable(sql, "alert_events"), false);
+});
+
+test("content_eval_count is an additive column on daily_check_counts", () => {
+  const rel = "supabase/migrations/20261203_content_eval_count.sql";
+  assert.equal(SCHEMA_MIGRATIONS.at(-1), rel);
+  const sql = readFileSync(resolve(root, rel), "utf8");
+  const lowered = sql.toLowerCase();
+  assert.match(
+    lowered,
+    /alter table public\.daily_check_counts\s+add column if not exists content_eval_count integer not null default 0;/
+  );
+  assert.equal(/\bdrop\s+table\b/.test(lowered), false);
+  assert.equal(/\bupdate\b/.test(lowered), false);
+  assert.equal(sqlDropsTable(sql, "checks"), false);
+  assert.equal(sqlDropsTable(sql, "teachers"), false);
+  assert.equal(sqlDropsTable(sql, "sessions"), false);
+  assert.equal(sqlDropsTable(sql, "daily_check_counts"), false);
 });
 
 test("the old writing_submissions test-mode migration is not applied", () => {

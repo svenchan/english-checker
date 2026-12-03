@@ -1,6 +1,7 @@
 // lib/utils.js
 
-import { MISTAKE_TYPE_LABELS, MISTAKE_TYPE_COLORS, SCORE_COLORS } from './constants';
+import { MISTAKE_TYPE_LABELS, MISTAKE_TYPE_COLORS, SCORE_COLORS } from "./constants.js";
+import { ON_TOPIC_LABELS } from "./contentEvaluation.js";
 
 export function getScoreColor(score = 0) {
   if (score >= 80) return SCORE_COLORS.high;
@@ -40,7 +41,9 @@ export function buildCopyText(text = "", feedback) {
       copyText += `【間違い】\nなし - 完璧です！\n`;
     }
 
-    if (feedback.topicFeedback) {
+    if (feedback.contentEvaluation && typeof feedback.contentEvaluation === "object") {
+      copyText = appendContentEvaluation(copyText, feedback.contentEvaluation);
+    } else if (feedback.topicFeedback) {
       copyText += `\n【テーマフィードバック】\n`;
       if (feedback.topicFeedback.onTopicSummary) {
         copyText += `${feedback.topicFeedback.onTopicSummary}\n`;
@@ -68,4 +71,28 @@ export function buildCopyText(text = "", feedback) {
   }
 
   return copyText;
+}
+
+function appendContentEvaluation(copyText, evaluation) {
+  const label = ON_TOPIC_LABELS[evaluation.onTopic] || "";
+  let next = `${copyText}\n【内容】\n`;
+  if (label) next += `${label}\n`;
+  if (evaluation.onTopicSummary) next += `${evaluation.onTopicSummary}\n`;
+
+  const sections = [
+    ["あいまいなところ", evaluation.vaguePoints],
+    ["足りないところ", evaluation.missingPoints]
+  ];
+  for (const [title, points] of sections) {
+    if (!Array.isArray(points) || points.length === 0) continue;
+    next += `\n【${title}】\n`;
+    for (const point of points) {
+      if (point?.note) next += `・${point.note}\n`;
+    }
+  }
+
+  if (evaluation.suggestions) {
+    next += `\n【提案】\n${evaluation.suggestions}\n`;
+  }
+  return next;
 }

@@ -5,8 +5,11 @@ import Link from "next/link";
 import { CHECKER_MODES, TEST_MODE } from "@/config/testMode";
 import { Icons } from "@/shared/components/ui/Icons";
 import { Tooltip } from "@/shared/components/ui/Tooltip";
+import { CONTENT_EVAL_MESSAGES, contentEvalCacheKey, contentEvalDisabledReason, contentEvalGate } from "@/lib/contentEvalGate";
+import { hasContentEvaluation, ON_TOPIC_LABELS, validateContentEvaluation } from "@/lib/contentEvaluation";
 import { buildCopyText, getMistakeTypeColor, getMistakeTypeLabel, getScoreColor } from "@/lib/utils";
 import { countEffectiveWords, countSentences } from "@/lib/wordCount";
+import { requestContentEvaluation } from "../services/checkingService";
 
 const MISTAKE_FILTERS = [
   { id: "all", label: "すべて" },
@@ -54,19 +57,174 @@ function renderCorrectedWithBold(original, corrected) {
   );
 }
 
+const PREP_ENTRIES = [
+  { key: "point", label: "P: 主張" },
+  { key: "reason", label: "R: 理由" },
+  { key: "evidence", label: "E: 具体例" },
+  { key: "pointSummary", label: "P: まとめ" }
+];
+
+const IDLE_CONTENT_REQUEST = { status: "idle", evaluation: null, error: "", token: 0 };
+
+function legacyTopicFeedback(feedback) {
+  const topicFeedback = feedback?.topicFeedback;
+  if (!topicFeedback || typeof topicFeedback !== "object") return null;
+  const topicContext = typeof feedback?.topicText === "string" ? feedback.topicText.trim() : "";
+  if (!topicContext) return null;
+  const prepChecklist = topicFeedback.prepChecklist || {};
+  const hasLegacy = Boolean(
+    topicFeedback.onTopicSummary?.trim()
+    || topicFeedback.improvementTips?.trim()
+    || PREP_ENTRIES.some(({ key }) => prepChecklist[key])
+  );
+  if (!hasLegacy) return null;
+  return { topicFeedback, prepChecklist };
+}
+
+function PointList({ title, points, tipsBorder }) {
+  if (!Array.isArray(points) || points.length === 0) return null;
+  return (
+    <div className="mt-3">
+      <p className="mb-2 text-xs font-semibold text-slate-600">{title}</p>
+      <div className="grid gap-2">
+        {points.map((point, index) => (
+          <div key={`${title}-${index}`} className={`rounded-md border bg-white p-3 ${tipsBorder}`}>
+            <p className="whitespace-pre-wrap break-words text-sm text-slate-800">{point.note}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ContentEvaluationCard({
+  evaluation,
+  topicCardClass,
+  topicTitleClass,
+  topicIconClass,
+  tipsBorder,
+  tipsTitle
+}) {
+  const label = ON_TOPIC_LABELS[evaluation.onTopic] || ON_TOPIC_LABELS.partially;
+  const badgeClass = evaluation.onTopic === "yes"
+    ? "bg-green-100 text-green-800"
+    : evaluation.onTopic === "no"
+      ? "bg-red-100 text-red-800"
+      : "bg-amber-100 text-amber-800";
+
+  return (
+    <div className={`rounded-xl border p-4 ${topicCardClass}`}>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="flex items-center">
+          <Icons.BookOpen className={`mr-2 h-5 w-5 ${topicIconClass}`} />
+          <h3 className={`text-sm font-semibold ${topicTitleClass}`}>内容</h3>
+        </div>
+        <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${badgeClass}`}>{label}</span>
+      </div>
+      {evaluation.onTopicSummary ? (
+        <p className="whitespace-pre-wrap break-words text-sm text-slate-800">{evaluation.onTopicSummary}</p>
+      ) : null}
+      <PointList title="あいまいなところ" points={evaluation.vaguePoints} tipsBorder={tipsBorder} />
+      <PointList title="足りないところ" points={evaluation.missingPoints} tipsBorder={tipsBorder} />
+      {evaluation.suggestions ? (
+        <div className={`mt-3 rounded-md border bg-white p-3 ${tipsBorder}`}>
+          <p className={`mb-1 text-xs font-semibold ${tipsTitle}`}>提案</p>
+          <p className="whitespace-pre-wrap break-words text-sm text-slate-800">{evaluation.suggestions}</p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function LegacyPrepCard({
+  topicFeedback,
+  prepChecklist,
+  topicCardClass,
+  topicTitleClass,
+  topicIconClass,
+  tipsBorder,
+  tipsTitle
+}) {
+  return (
+    <div className={`rounded-xl border p-4 ${topicCardClass}`}>
+      <div className="mb-3 flex items-center">
+        <Icons.BookOpen className={`mr-2 h-5 w-5 ${topicIconClass}`} />
+        <h3 className={`text-sm font-semibold ${topicTitleClass}`}>テーマへの回答フィードバック</h3>
+      </div>
+      {topicFeedback.onTopicSummary ? (
+        <p className="mb-3 whitespace-pre-wrap break-words text-sm text-slate-800">
+          {topicFeedback.onTopicSummary}
+        </p>
+      ) : null}
+      <div className="grid gap-3">
+        {PREP_ENTRIES.map(({ key, label }) => {
+          const entry = prepChecklist[key];
+          if (!entry) return null;
+          const baseClasses = entry.met
+            ? "bg-green-50 border-green-200 text-green-800"
+            : "bg-red-50 border-red-200 text-red-800";
+          const badgeClasses = entry.met
+            ? "bg-green-200 text-green-800"
+            : "bg-red-200 text-red-800";
+
+          return (
+            <div key={key} className={`rounded-md border p-3 ${baseClasses}`}>
+              <div className="mb-1 flex items-center justify-between">
+                <p className="text-xs font-semibold">{label}</p>
+                <span className={`rounded px-2 py-0.5 text-[10px] font-semibold ${badgeClasses}`}>
+                  {entry.met ? "達成" : "要改善"}
+                </span>
+              </div>
+              <p className="whitespace-pre-wrap break-words text-sm">
+                {entry.note || (entry.met ? "基準を満たしています。" : "改善点を確認しましょう。")}
+              </p>
+            </div>
+          );
+        })}
+      </div>
+      {topicFeedback.improvementTips ? (
+        <div className={`mt-3 rounded-md border bg-white p-3 ${tipsBorder}`}>
+          <p className={`mb-1 text-xs font-semibold ${tipsTitle}`}>改善のヒント</p>
+          <p className="whitespace-pre-wrap break-words text-sm text-slate-800">
+            {topicFeedback.improvementTips}
+          </p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function CorrectionsPanel({
   feedback = null,
   studentText = "",
+  submissionId = null,
   mistakeHighlight,
   mode = CHECKER_MODES.PRACTICE,
   isChecking = false,
+  allowContentFetch = false,
   onSelectMistake
 }) {
   const isTestMode = mode === CHECKER_MODES.TEST;
   const panelRef = useRef(null);
+  const cacheRef = useRef(new Map());
+  const loadingTokenRef = useRef(null);
   const [copySuccess, setCopySuccess] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
   const [mistakeFilter, setMistakeFilter] = useState("all");
+  const [activeTab, setActiveTab] = useState("corrections");
+  const [contentRequest, setContentRequest] = useState(IDLE_CONTENT_REQUEST);
+  const [trackedFeedback, setTrackedFeedback] = useState(feedback);
+
+  if (trackedFeedback !== feedback) {
+    setTrackedFeedback(feedback);
+    setActiveTab("corrections");
+    setContentRequest({
+      status: "idle",
+      evaluation: null,
+      error: "",
+      token: contentRequest.token + 1
+    });
+  }
   const mistakes = feedback?.mistakes || [];
   const hasMistakes = mistakes.length > 0;
   const isTooShort = feedback?.status === "too_short";
@@ -117,24 +275,29 @@ export function CorrectionsPanel({
     ? "bg-green-100 text-green-800 border-green-200"
     : "bg-red-100 text-red-800 border-red-200";
 
-  const topicFeedback = feedback?.topicFeedback;
-  const checklistEntries = [
-    { key: "point", label: "P: 主張" },
-    { key: "reason", label: "R: 理由" },
-    { key: "evidence", label: "E: 具体例" },
-    { key: "pointSummary", label: "P: まとめ" }
-  ];
-  const prepChecklist = topicFeedback?.prepChecklist || {};
-  const hasTopicFeedback = !!(
-    topicFeedback &&
-    (
-      topicFeedback.onTopicSummary?.trim() ||
-      topicFeedback.improvementTips?.trim() ||
-      checklistEntries.some(({ key }) => prepChecklist[key])
-    )
-  );
-  const topicContext = typeof feedback?.topicText === "string" ? feedback.topicText.trim() : "";
-  const shouldShowTopicFeedback = hasMistakes && hasTopicFeedback && topicContext.length > 0;
+  const gate = contentEvalGate({
+    text: studentText,
+    topicText: feedback?.topicText,
+    status: feedback?.status,
+    mode
+  });
+  const contentEnabled = allowContentFetch
+    ? Boolean(feedback) && !isChecking && gate.available
+    : true;
+  const contentDisabledReason = isChecking
+    ? "チェック中です。"
+    : contentEvalDisabledReason({
+        hasResult: Boolean(feedback),
+        mode,
+        text: studentText,
+        topicText: feedback?.topicText,
+        status: feedback?.status
+      });
+  const storedEvaluation = !allowContentFetch && hasContentEvaluation(feedback?.contentEvaluation)
+    ? validateContentEvaluation(feedback.contentEvaluation)
+    : null;
+  const legacyPrep = !allowContentFetch && !storedEvaluation ? legacyTopicFeedback(feedback) : null;
+  const loadedEvaluation = contentRequest.status === "ready" ? contentRequest.evaluation : null;
 
   useEffect(() => {
     setMistakeFilter("all");
@@ -156,15 +319,83 @@ export function CorrectionsPanel({
     scroller.scrollTo({ top: Math.max(0, next), behavior: "auto" });
   }, [selectedMistakeId]);
 
+  const copyFeedback = loadedEvaluation
+    ? { ...feedback, contentEvaluation: loadedEvaluation }
+    : feedback;
+
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(buildCopyText(studentText, feedback));
+      await navigator.clipboard.writeText(buildCopyText(studentText, copyFeedback));
       setCopySuccess(true);
       setTimeout(() => setCopySuccess(false), 2000);
     } catch (err) {
       console.error("Failed to copy:", err);
     }
   };
+
+  const startContentRequest = () => {
+    if (!allowContentFetch || !feedback) return;
+    const tokenAtStart = contentRequest.token;
+    if (loadingTokenRef.current === tokenAtStart) return;
+    const key = contentEvalCacheKey({
+      submissionId,
+      text: studentText,
+      topicText: feedback?.topicText
+    });
+    const cached = cacheRef.current.get(key);
+    if (cached) {
+      setContentRequest({ status: "ready", evaluation: cached, error: "", token: tokenAtStart });
+      return;
+    }
+    loadingTokenRef.current = tokenAtStart;
+    setContentRequest({ status: "loading", evaluation: null, error: "", token: tokenAtStart });
+    requestContentEvaluation({
+      text: studentText,
+      topicText: feedback?.topicText ?? null,
+      mode,
+      submissionId
+    })
+      .then((evaluation) => {
+        cacheRef.current.set(key, evaluation);
+        setContentRequest((current) => {
+          if (current.token !== tokenAtStart) return current;
+          return { status: "ready", evaluation, error: "", token: current.token };
+        });
+      })
+      .catch((error) => {
+        setContentRequest((current) => {
+          if (current.token !== tokenAtStart) return current;
+          return {
+            status: "error",
+            evaluation: null,
+            error: error?.message || "内容を読み込めませんでした。",
+            token: current.token
+          };
+        });
+      })
+      .finally(() => {
+        if (loadingTokenRef.current === tokenAtStart) loadingTokenRef.current = null;
+      });
+  };
+
+  const openContentTab = () => {
+    if (!contentEnabled) return;
+    setActiveTab("content");
+    if (!allowContentFetch) return;
+    if (
+      contentRequest.status === "ready"
+      || contentRequest.status === "loading"
+      || contentRequest.status === "error"
+    ) {
+      return;
+    }
+    startContentRequest();
+  };
+
+  const selectedTabClass = isTestMode
+    ? "border-red-600 text-red-800"
+    : "border-sky-600 text-sky-800";
+  const showCorrections = activeTab !== "content";
 
   return (
     <aside
@@ -250,6 +481,49 @@ export function CorrectionsPanel({
         )}
       </div>
 
+      <div className="shrink-0 border-b border-slate-200 px-4">
+        <div className="flex gap-1" role="tablist" aria-label="フィードバックの種類">
+          <button
+            type="button"
+            role="tab"
+            id="corrections-tab"
+            aria-controls="corrections-panel"
+            aria-selected={showCorrections}
+            onClick={() => setActiveTab("corrections")}
+            className={`border-b-2 px-3 py-2 text-sm font-semibold ${
+              showCorrections ? selectedTabClass : "border-transparent text-slate-500 hover:text-slate-700"
+            }`}
+          >
+            改善点
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="content-tab"
+            aria-controls="content-panel"
+            aria-selected={!showCorrections}
+            aria-disabled={!contentEnabled}
+            disabled={!contentEnabled}
+            title={contentEnabled ? "内容" : contentDisabledReason}
+            onClick={openContentTab}
+            className={`border-b-2 px-3 py-2 text-sm font-semibold ${
+              !showCorrections
+                ? selectedTabClass
+                : contentEnabled
+                  ? "border-transparent text-slate-500 hover:text-slate-700"
+                  : "cursor-not-allowed border-transparent text-slate-400"
+            }`}
+          >
+            内容
+          </button>
+        </div>
+        {!contentEnabled && (
+          <p id="content-tab-reason" className="pb-3 text-xs text-slate-500">
+            {contentDisabledReason}
+          </p>
+        )}
+      </div>
+
       <div data-corrections-scroll className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         {isChecking && (
           <div className="flex min-h-full flex-col items-center justify-center text-center" role="status">
@@ -262,7 +536,72 @@ export function CorrectionsPanel({
           </div>
         )}
 
-        {!isChecking && !feedback && (
+        {!isChecking && !showCorrections && (
+          <div id="content-panel" role="tabpanel" aria-labelledby="content-tab" className="space-y-4">
+            {allowContentFetch && contentRequest.status === "loading" && (
+              <div className="flex min-h-full flex-col items-center justify-center py-12 text-center" role="status">
+                <div
+                  className={`h-8 w-8 animate-spin rounded-full border-b-2 ${
+                    isTestMode ? "border-red-600" : "border-sky-600"
+                  }`}
+                />
+                <p className={`mt-3 text-sm font-medium ${titleClass}`}>内容を見ています...</p>
+              </div>
+            )}
+            {allowContentFetch && contentRequest.status === "error" && (
+              <div className="rounded-xl border border-slate-200 bg-white p-4">
+                <p className="text-sm text-slate-800">{contentRequest.error}</p>
+                <button
+                  type="button"
+                  onClick={startContentRequest}
+                  className={`mt-3 rounded-lg border px-3 py-2 text-sm font-semibold ${
+                    isTestMode
+                      ? "border-red-200 text-red-800 hover:bg-red-50"
+                      : "border-sky-200 text-sky-800 hover:bg-sky-50"
+                  }`}
+                >
+                  もう一度試す
+                </button>
+              </div>
+            )}
+            {allowContentFetch && loadedEvaluation && (
+              <ContentEvaluationCard
+                evaluation={loadedEvaluation}
+                topicCardClass={topicCardClass}
+                topicTitleClass={topicTitleClass}
+                topicIconClass={topicIconClass}
+                tipsBorder={tipsBorder}
+                tipsTitle={tipsTitle}
+              />
+            )}
+            {!allowContentFetch && storedEvaluation && (
+              <ContentEvaluationCard
+                evaluation={storedEvaluation}
+                topicCardClass={topicCardClass}
+                topicTitleClass={topicTitleClass}
+                topicIconClass={topicIconClass}
+                tipsBorder={tipsBorder}
+                tipsTitle={tipsTitle}
+              />
+            )}
+            {!allowContentFetch && legacyPrep && (
+              <LegacyPrepCard
+                topicFeedback={legacyPrep.topicFeedback}
+                prepChecklist={legacyPrep.prepChecklist}
+                topicCardClass={topicCardClass}
+                topicTitleClass={topicTitleClass}
+                topicIconClass={topicIconClass}
+                tipsBorder={tipsBorder}
+                tipsTitle={tipsTitle}
+              />
+            )}
+            {!allowContentFetch && !storedEvaluation && !legacyPrep && (
+              <p className="text-sm text-slate-600">{CONTENT_EVAL_MESSAGES.unavailable}</p>
+            )}
+          </div>
+        )}
+
+        {!isChecking && showCorrections && !feedback && (
           <div className="flex min-h-full flex-col items-center justify-center px-4 text-center">
             <div
               className={`mb-3 flex h-12 w-12 items-center justify-center rounded-full ${
@@ -280,7 +619,7 @@ export function CorrectionsPanel({
           </div>
         )}
 
-        {!isChecking && feedback && (
+        {!isChecking && showCorrections && feedback && (
           <div className="space-y-4">
             {tooShortMessage && (
               <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
@@ -298,54 +637,6 @@ export function CorrectionsPanel({
               <p className="text-xs text-slate-500">
                 左の赤い下線をクリックすると、その説明がここに出ます。
               </p>
-            )}
-
-            {shouldShowTopicFeedback && (
-              <div className={`rounded-xl border p-4 ${topicCardClass}`}>
-                <div className="mb-3 flex items-center">
-                  <Icons.BookOpen className={`mr-2 h-5 w-5 ${topicIconClass}`} />
-                  <h3 className={`text-sm font-semibold ${topicTitleClass}`}>テーマへの回答フィードバック</h3>
-                </div>
-                {topicFeedback.onTopicSummary && (
-                  <p className="mb-3 whitespace-pre-wrap break-words text-sm text-slate-800">
-                    {topicFeedback.onTopicSummary}
-                  </p>
-                )}
-                <div className="grid gap-3">
-                  {checklistEntries.map(({ key, label }) => {
-                    const entry = prepChecklist[key];
-                    if (!entry) return null;
-                    const baseClasses = entry.met
-                      ? "bg-green-50 border-green-200 text-green-800"
-                      : "bg-red-50 border-red-200 text-red-800";
-                    const badgeClasses = entry.met
-                      ? "bg-green-200 text-green-800"
-                      : "bg-red-200 text-red-800";
-
-                    return (
-                      <div key={key} className={`rounded-md border p-3 ${baseClasses}`}>
-                        <div className="mb-1 flex items-center justify-between">
-                          <p className="text-xs font-semibold">{label}</p>
-                          <span className={`rounded px-2 py-0.5 text-[10px] font-semibold ${badgeClasses}`}>
-                            {entry.met ? "達成" : "要改善"}
-                          </span>
-                        </div>
-                        <p className="whitespace-pre-wrap break-words text-sm">
-                          {entry.note || (entry.met ? "基準を満たしています。" : "改善点を確認しましょう。")}
-                        </p>
-                      </div>
-                    );
-                  })}
-                </div>
-                {topicFeedback.improvementTips && (
-                  <div className={`mt-3 rounded-md border bg-white p-3 ${tipsBorder}`}>
-                    <p className={`mb-1 text-xs font-semibold ${tipsTitle}`}>改善のヒント</p>
-                    <p className="whitespace-pre-wrap break-words text-sm text-slate-800">
-                      {topicFeedback.improvementTips}
-                    </p>
-                  </div>
-                )}
-              </div>
             )}
 
             {hasMistakes && (

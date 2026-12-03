@@ -291,6 +291,24 @@ describe("daily digest", { concurrency: 1 }, () => {
       evaluateDigestConditions(baseStats({ checks: 10, reserved: 12, cap: 2000 })),
       []
     );
+    assert.deepEqual(
+      evaluateDigestConditions(baseStats({
+        checks: 100,
+        reserved: 150,
+        content_eval_count: 50,
+        cap: 2000
+      })),
+      []
+    );
+    assert.deepEqual(
+      evaluateDigestConditions(baseStats({
+        checks: 100,
+        reserved: 161,
+        content_eval_count: 50,
+        cap: 2000
+      })),
+      ["reservation_gap"]
+    );
     assert.deepEqual(evaluateDigestConditions(baseStats({ reserved: null, errors: 0 })), []);
 
     assert.deepEqual(
@@ -359,6 +377,7 @@ describe("daily digest", { concurrency: 1 }, () => {
         "estimated_cost_usd: 0.225000",
         "cost_basis: estimate",
         "reserved: 1600",
+        "content_eval_count: 0",
         "cap: 2000",
         "reservation_excess: 1588"
       ].join("\n")
@@ -460,6 +479,7 @@ describe("daily digest", { concurrency: 1 }, () => {
         estimated_cost_usd: "0.000150",
         cost_basis: "estimate",
         reserved: 2,
+        content_eval_count: 0,
         cap: 2000,
         reservation_excess: -2
       }
@@ -699,6 +719,42 @@ describe("daily digest", { concurrency: 1 }, () => {
     ]);
     assertNoPrivate(errors, "errors");
     assertNoPrivate(digestResultJson(skipped), "skipped");
+  });
+
+  test("a missing content_eval_count column counts as 0 and is logged once", async () => {
+    const errors = [];
+    console.error = (...args) => {
+      errors.push(args.map((part) => String(part)).join(" "));
+    };
+    let reservedReads = 0;
+    const sql = async (strings) => {
+      const text = strings.join(" ").replace(/\s+/g, " ").trim().toLowerCase();
+      if (text.includes("from public.checks")) {
+        return [{ checks: 100, errors: 0, fallback: 0, max_duration_ms: 10 }];
+      }
+      if (text.includes("content_eval_count")) {
+        const error = new Error('column "content_eval_count" does not exist SECRET');
+        error.code = "42703";
+        error.column = "content_eval_count";
+        throw error;
+      }
+      if (text.includes("daily_check_counts")) {
+        reservedReads += 1;
+        return [{ reserved: 150 }];
+      }
+      throw new Error(`unexpected sql: ${text}`);
+    };
+
+    const first = await loadDigestStats("2026-11-29", sql);
+    const second = await loadDigestStats("2026-11-29", sql);
+    assert.equal(first.ok, true);
+    assert.equal(first.stats.reserved, 150);
+    assert.equal(first.stats.content_eval_count, 0);
+    assert.equal(second.stats.content_eval_count, 0);
+    assert.deepEqual(evaluateDigestConditions(first.stats), ["reservation_gap"]);
+    assert.equal(reservedReads, 2);
+    assert.deepEqual(errors, ["content_eval_count is missing; digest treats it as 0"]);
+    assert.equal(errors.join("\n").includes("SECRET"), false);
   });
 
   test("a GitHub failure does not throw and still consumes the day's slot", async () => {

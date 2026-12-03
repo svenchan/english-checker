@@ -44,7 +44,7 @@ select current_database() as database_name, current_user as role_name;
 
 A check's day is `created_at` converted to `Asia/Tokyo`. Japan has no daylight saving, so that zone is UTC+9. A check at 00:30 in Japan belongs to that Japan date, which is still the previous date in UTC. The app reserves the daily cap with the same calendar day.
 
-`daily_check_counts` has one row per Asia/Tokyo day. `count` is how many Groq checks were reserved, including calls that failed. Test writing under 15 words (`too_short`), validation failures, and the per-browser rate limit do not take a slot. The reserved count and the number of `checks` rows for the same day can differ.
+`daily_check_counts` has one row per Asia/Tokyo day. `count` is how many Groq calls were reserved, including calls that failed. Grammar checks and content-evaluation calls share that count, and the daily cap is that total. `content_eval_count` is the subset of `count` that were content evaluations. A content evaluation does not insert a new `checks` row. The digest compares `count - content_eval_count` with the saved checks. Test writing under 15 words (`too_short`), validation failures, and the per-browser rate limit do not take a slot. The reserved count and the number of `checks` rows for the same day can differ.
 
 The cap is the environment variable `DAILY_CHECK_CAP`. It is not a column. An unset or invalid value uses 2000. The last query uses 2000. Change that number when the deployment uses another cap.
 

@@ -20,6 +20,7 @@ export default function Page() {
     setStudentText,
     isChecking,
     feedback,
+    submissionId,
     checkError,
     cooldown,
     checkWriting,
@@ -195,9 +196,11 @@ export default function Page() {
         <CorrectionsPanel
           feedback={feedback}
           studentText={studentText}
+          submissionId={submissionId}
           mistakeHighlight={mistakeHighlight}
           mode={mode}
           isChecking={isChecking}
+          allowContentFetch
           onSelectMistake={focusMistakeInWriting}
         />
       </div>

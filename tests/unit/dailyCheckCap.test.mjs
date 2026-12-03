@@ -7,11 +7,14 @@ import {
   resolveDailyCheckCap,
   setDailyCheckClock,
   setDailyCheckSql,
+  tryReserveContentEvaluation,
   tryReserveDailyCheck
 } from "../../src/lib/dailyCheckCap.js";
 
 const MISSING_TABLE_LOG = "daily_check_counts is missing; allowing the check";
 const RESERVATION_FAILED_LOG = "daily check cap reservation failed; refusing the check";
+const MISSING_CONTENT_EVAL_COLUMN_LOG =
+  "content_eval_count is missing; reserving the daily slot without it";
 
 const originalConsoleError = console.error;
 const originalCap = process.env.DAILY_CHECK_CAP;
@@ -215,6 +218,92 @@ describe("daily check cap", { concurrency: 1 }, () => {
     assert.equal(result.allowed, false);
     assert.equal(result.reason, "error");
     assert.deepEqual(logged, [RESERVATION_FAILED_LOG]);
+  });
+
+  test("a content evaluation increments count and content_eval_count together", async () => {
+    const rows = new Map();
+    const calls = [];
+    const sql = async (strings, ...values) => {
+      const text = strings.join(" ");
+      calls.push({ text, values: [...values] });
+      const day = String(values[0]);
+      const cap = values[1];
+      const content = text.includes("content_eval_count");
+      const current = rows.get(day) || { count: 0, contentEval: 0 };
+      if (current.count >= cap) return [];
+      const next = {
+        count: current.count + 1,
+        contentEval: current.contentEval + (content ? 1 : 0)
+      };
+      rows.set(day, next);
+      return [{ count: next.count, content_eval_count: next.contentEval }];
+    };
+    setDailyCheckSql(sql);
+    setDailyCheckClock(() => new Date("2026-11-30T03:00:00.000Z"));
+    process.env.DAILY_CHECK_CAP = "2";
+
+    const grammar = await tryReserveDailyCheck();
+    const content = await tryReserveContentEvaluation();
+    const blocked = await tryReserveContentEvaluation();
+
+    assert.equal(grammar.allowed, true);
+    assert.equal(grammar.count, 1);
+    assert.equal(content.allowed, true);
+    assert.equal(content.count, 2);
+    assert.equal(content.contentEvalCount, 1);
+    assert.equal(blocked.allowed, false);
+    assert.equal(blocked.reason, "cap");
+    assert.deepEqual(rows.get("2026-11-30"), { count: 2, contentEval: 1 });
+
+    const grammarSql = normalizedSql(calls[0]);
+    assert.match(grammarSql, /insert into daily_check_counts \(day, count\)/);
+    assert.equal(grammarSql.includes("content_eval_count"), false);
+    const contentSql = normalizedSql(calls[1]);
+    assert.match(contentSql, /insert into daily_check_counts \(day, count, content_eval_count\)/);
+    assert.match(contentSql, /content_eval_count = daily_check_counts\.content_eval_count \+ 1/);
+    assert.match(contentSql, /where daily_check_counts\.count </);
+    assert.deepEqual(calls[1].values, ["2026-11-30", 2]);
+  });
+
+  test("a missing content_eval_count column still reserves the shared count and logs once", async () => {
+    const logged = [];
+    console.error = (...args) => {
+      logged.push(args.map((part) => String(part)).join(" "));
+    };
+    const calls = [];
+    let count = 0;
+    const sql = async (strings, ...values) => {
+      const text = strings.join(" ");
+      calls.push(text);
+      if (text.includes("content_eval_count")) {
+        const error = new Error(
+          'column "content_eval_count" of relation "daily_check_counts" does not exist STUDENT_TEXT'
+        );
+        error.code = "42703";
+        error.column = "content_eval_count";
+        throw error;
+      }
+      const cap = values[1];
+      if (count >= cap) return [];
+      count += 1;
+      return [{ count }];
+    };
+    setDailyCheckSql(sql);
+    setDailyCheckClock(() => new Date("2026-11-30T03:00:00.000Z"));
+    process.env.DAILY_CHECK_CAP = "2";
+
+    const first = await tryReserveContentEvaluation();
+    const second = await tryReserveContentEvaluation();
+
+    assert.equal(first.allowed, true);
+    assert.equal(first.count, 1);
+    assert.equal(second.allowed, true);
+    assert.equal(second.count, 2);
+    assert.equal(count, 2);
+    assert.equal(calls.filter((text) => text.includes("content_eval_count")).length, 2);
+    assert.equal(calls.filter((text) => !text.includes("content_eval_count")).length, 2);
+    assert.deepEqual(logged, [MISSING_CONTENT_EVAL_COLUMN_LOG]);
+    assert.equal(logged.join("\n").includes("STUDENT_TEXT"), false);
   });
 
   test("a database that is not configured allows the check without a query", async () => {

@@ -81,6 +81,7 @@ export function CheckerReplay({ check }) {
         studentText={studentText}
         mistakeHighlight={mistakeHighlight}
         mode={mode}
+        allowContentFetch={false}
         onSelectMistake={focusMistakeInWriting}
       />
     </div>

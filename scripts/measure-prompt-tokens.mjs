@@ -65,20 +65,19 @@ const {
 } = await import("../src/config/prompts.js");
 const { validateAndFixResponse } = await import("../src/lib/validators.js");
 const { applyFeedbackPolicy } = await import("../src/lib/applyFeedbackPolicy.js");
-const { countEffectiveWords, countSentences } = await import("../src/lib/wordCount.js");
 
 const FIXTURES = [
   {
     id: "clean-short",
     text: "I like cats. They are kind.",
     topicText: null,
-    note: "clean short; no PREP"
+    note: "clean short"
   },
   {
     id: "grammar-vocab-spell",
     text: "My sister like cats. I go to osaka with my freind. It is fan.",
     topicText: null,
-    note: "grammar + spelling + vocab; no PREP"
+    note: "grammar + spelling + vocab"
   },
   {
     id: "server-owned-surface",
@@ -91,14 +90,14 @@ const FIXTURES = [
     text:
       "I think school lunches are important. I like them because they are healthy and cheap. For example, we eat rice, fish, and vegetables every day. That is why school lunches help students.",
     topicText: "Do you think school lunches are important? Why?",
-    note: "≥25 words, ≥3 sentences → PREP on"
+    note: "long writing; grammar prompt has no topic"
   },
   {
     id: "prep-with-mistakes",
     text:
       "I think hobby is important for student. Because it make us happy and relax. For example, I play soccer every sunday with my freind. So hobby is good for everyone.",
     topicText: "What is your hobby? Why do you like it?",
-    note: "PREP + mixed mistakes"
+    note: "mixed mistakes; grammar prompt has no topic"
   }
 ];
 
@@ -135,11 +134,6 @@ if (!SYSTEM_MESSAGE_VARIANTS[variantName] && process.env.SYSTEM_VARIANT) {
 const label = process.env.LABEL || "run";
 const outDir = resolve(ROOT, "artifacts");
 mkdirSync(outDir, { recursive: true });
-
-function shouldIncludePrep(text, topicText) {
-  if (!topicText) return false;
-  return countEffectiveWords(text) >= 25 && countSentences(text) >= 3;
-}
 
 function extractReasoningTokens(usage, choice) {
   const details =
@@ -213,10 +207,8 @@ function summarizeMistakes(mistakes) {
 }
 
 async function runFixture(fixture) {
-  const includePrep = shouldIncludePrep(fixture.text, fixture.topicText);
-  const prompt = buildCheckPrompt(fixture.text, fixture.topicText, {
-    includePrepFeedback: includePrep
-  });
+  const includePrep = false;
+  const prompt = buildCheckPrompt(fixture.text);
 
   let { ok, status, body } = await callGroq(prompt, { useJsonResponseFormat: true });
   if (!ok) {
@@ -256,7 +248,7 @@ async function runFixture(fixture) {
     };
   }
 
-  const validated = validateAndFixResponse(raw, { expectTopicFeedback: includePrep });
+  const validated = validateAndFixResponse(raw, { expectTopicFeedback: false });
   const finalFeedback = applyFeedbackPolicy(fixture.text, {
     ...validated,
     mode: "practice",
