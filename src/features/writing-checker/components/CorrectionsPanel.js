@@ -396,6 +396,27 @@ export function CorrectionsPanel({
     ? "border-red-600 text-red-800"
     : "border-sky-600 text-sky-800";
   const showCorrections = activeTab !== "content";
+  const contentTabButton = (
+    <button
+      type="button"
+      role="tab"
+      id="content-tab"
+      aria-controls="content-panel"
+      aria-selected={!showCorrections}
+      aria-disabled={!contentEnabled}
+      aria-describedby={contentEnabled ? undefined : "content-tab-reason"}
+      onClick={openContentTab}
+      className={`border-b-2 px-3 py-2 text-sm font-semibold ${
+        !showCorrections
+          ? selectedTabClass
+          : contentEnabled
+            ? "border-transparent text-slate-500 hover:text-slate-700"
+            : "cursor-not-allowed border-transparent text-slate-400"
+      }`}
+    >
+      内容
+    </button>
+  );
 
   return (
     <aside
@@ -496,32 +517,18 @@ export function CorrectionsPanel({
           >
             改善点
           </button>
-          <button
-            type="button"
-            role="tab"
-            id="content-tab"
-            aria-controls="content-panel"
-            aria-selected={!showCorrections}
-            aria-disabled={!contentEnabled}
-            disabled={!contentEnabled}
-            title={contentEnabled ? "内容" : contentDisabledReason}
-            onClick={openContentTab}
-            className={`border-b-2 px-3 py-2 text-sm font-semibold ${
-              !showCorrections
-                ? selectedTabClass
-                : contentEnabled
-                  ? "border-transparent text-slate-500 hover:text-slate-700"
-                  : "cursor-not-allowed border-transparent text-slate-400"
-            }`}
-          >
-            内容
-          </button>
+          {contentEnabled ? contentTabButton : (
+            <Tooltip
+              id="content-tab-reason"
+              content={contentDisabledReason}
+              position="bottom"
+              contentClassName="w-max max-w-[14rem] whitespace-normal text-left"
+              touchOpenMs={3000}
+            >
+              {contentTabButton}
+            </Tooltip>
+          )}
         </div>
-        {!contentEnabled && (
-          <p id="content-tab-reason" className="pb-3 text-xs text-slate-500">
-            {contentDisabledReason}
-          </p>
-        )}
       </div>
 
       <div data-corrections-scroll className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
