@@ -196,3 +196,22 @@ from params
 left join public.daily_check_counts
   on daily_check_counts.day = (current_timestamp at time zone 'Asia/Tokyo')::date;
 ```
+
+## Per-guest daily limit
+
+`guest_daily_check_counts` is a separate table from `daily_check_counts`. It counts grammar checks for one guest, keyed only by the `wc_session_id` cookie. It does not store an IP address, and it does not count content evaluation (`/api/content-eval`).
+
+One row is one guest and one local day. `reset_at` is the next local midnight. `time_zone` is the IANA zone locked on the first check of that period, so a later timezone change does not start a new day early. After `reset_at`, the next check adopts the timezone from that request. `count` includes grammar checks whose Groq call failed. Validation failures, writing under 15 words in test mode, and the 60-second throttle do not take a row.
+
+The cap is the environment variable `GUEST_DAILY_CHECK_CAP`. It is not a column. An unset or invalid value uses 20. The shared cap `DAILY_CHECK_CAP` is unchanged.
+
+The migration is `supabase/migrations/20261204_guest_daily_check_counts.sql`. Until that table exists, a grammar check is still allowed and the server logs that the table is missing. Applying the migration is what turns the per-guest limit on. Do not apply it to the class database until that limit should be on. These statements do not apply it.
+
+```sql
+-- Read-only. Does not select student_text, topic_text, or session_id.
+select
+  count(*) as open_periods,
+  coalesce(sum(count), 0) as reserved_grammar_checks
+from public.guest_daily_check_counts
+where reset_at > current_timestamp;
+```

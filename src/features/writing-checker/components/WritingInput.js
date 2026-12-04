@@ -25,6 +25,7 @@ export function WritingInput({
   isChecking,
   cooldown = 0,
   checkError = "",
+  guestLimitNote = "",
   isDisabled,
   feedback,
   onReset,
@@ -229,7 +230,7 @@ export function WritingInput({
           </p>
         )}
 
-        <CheckStatusMessage message={checkError} className="shrink-0 px-4 pb-2" />
+        <CheckStatusMessage message={guestLimitNote || checkError} className="shrink-0 px-4 pb-2" />
 
         <div className="relative flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-white bg-white px-4 py-3">
           <span className={`rounded-full border bg-white px-3 py-1.5 text-sm font-medium shadow-sm ${countChipClass}`}>
@@ -400,7 +401,7 @@ export function WritingInput({
         </p>
       )}
 
-      <CheckStatusMessage message={checkError} className="mt-3" />
+      <CheckStatusMessage message={guestLimitNote || checkError} className="mt-3" />
 
       <div className="mt-4 flex items-center justify-end">
         <button

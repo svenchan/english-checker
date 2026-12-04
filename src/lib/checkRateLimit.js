@@ -2,6 +2,20 @@ import { isDatabaseConfigured } from "./databaseUrl.js";
 
 export const CHECK_RATE_LIMIT_SECONDS = 60;
 
+let consumeOverride = null;
+
+/**
+ * Unit tests only. Production leaves this unset.
+ * @param {((sessionId: string) => Promise<object>) | null} consume
+ */
+export function setCheckRateLimitConsumeForTests(consume) {
+  consumeOverride = typeof consume === "function" ? consume : null;
+}
+
+export function resetCheckRateLimitForTests() {
+  consumeOverride = null;
+}
+
 async function sqlClient() {
   const { getSql } = await import("./db.js");
   return getSql();
@@ -34,6 +48,7 @@ export function retryAfterFromTimestamp(lastCheckedAt, nowMs = Date.now()) {
  * @param {string} sessionId
  */
 export async function tryConsumeCheckRateLimit(sessionId) {
+  if (consumeOverride) return consumeOverride(sessionId);
   if (!sessionId || !isDatabaseConfigured()) {
     return { limited: false, acquired: false, sessionId: sessionId || null, previousCheckedAt: null };
   }
