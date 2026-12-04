@@ -1,13 +1,24 @@
 // components/checker/Header.js
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { CHECKER_MODES, TEST_MODE } from "@/config/testMode";
 import { Icons } from "@/shared/components/ui/Icons";
 import { Tooltip } from "@/shared/components/ui/Tooltip";
 import { readTimeAttackIntro, writeTimeAttackIntro } from "../lib/timeAttackIntro";
+import {
+  getClientReadySnapshot,
+  getServerReadySnapshot,
+  readStoredUiMode,
+  subscribeBrowserStore
+} from "../lib/testSession";
 import Link from "next/link";
+
+function readIntroFlagSnapshot() {
+  const stored = readTimeAttackIntro(window.localStorage);
+  return `${stored.calloutDismissed ? 1 : 0}${stored.tried ? 1 : 0}`;
+}
 
 const MODE_CONFIG = [
   {
@@ -194,26 +205,56 @@ export function Header({ mode = CHECKER_MODES.PRACTICE, showBrand = true, onMode
 }
 
 function ModeSwitch({ mode, onModeChange }) {
+  const clientReady = useSyncExternalStore(
+    subscribeBrowserStore,
+    getClientReadySnapshot,
+    getServerReadySnapshot
+  );
+  const storedUiMode = useSyncExternalStore(
+    subscribeBrowserStore,
+    readStoredUiMode,
+    () => CHECKER_MODES.PRACTICE
+  );
+  const introFlags = useSyncExternalStore(
+    subscribeBrowserStore,
+    readIntroFlagSnapshot,
+    () => ""
+  );
   const [intro, setIntro] = useState(null);
+  const [appliedIntroKey, setAppliedIntroKey] = useState(null);
   const calloutRef = useRef(null);
   const clockRef = useRef(null);
+  const introKey =
+    clientReady && introFlags.length === 2
+      ? `${mode}:${storedUiMode}:${introFlags}`
+      : null;
+
+  if (introKey !== null && introKey !== appliedIntroKey) {
+    const calloutDismissed = introFlags[0] === "1";
+    const tried = introFlags[1] === "1";
+    const alreadyInTimeAttack =
+      mode === CHECKER_MODES.TEST || storedUiMode === CHECKER_MODES.TEST;
+    setAppliedIntroKey(introKey);
+    setIntro(
+      alreadyInTimeAttack && !tried
+        ? { calloutDismissed: true, tried: true }
+        : { calloutDismissed, tried }
+    );
+  }
 
   useEffect(() => {
+    if (!clientReady) return;
     const stored = readTimeAttackIntro(window.localStorage);
     const sessionMode = window.sessionStorage.getItem(TEST_MODE.uiModeStorageKey);
     const alreadyInTimeAttack =
       mode === CHECKER_MODES.TEST || sessionMode === CHECKER_MODES.TEST;
     if (alreadyInTimeAttack && !stored.tried) {
-      setIntro(
-        writeTimeAttackIntro(window.localStorage, {
-          calloutDismissed: true,
-          tried: true
-        })
-      );
-      return;
+      writeTimeAttackIntro(window.localStorage, {
+        calloutDismissed: true,
+        tried: true
+      });
     }
-    setIntro(stored);
-  }, [mode]);
+  }, [clientReady, mode]);
 
   const showCallout = Boolean(
     intro && !intro.calloutDismissed && !intro.tried && mode !== CHECKER_MODES.TEST

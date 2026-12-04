@@ -29,8 +29,7 @@ export function useTestSession(mode) {
   );
   const [session, setSession] = useState(null);
   const [hydrated, setHydrated] = useState(false);
-  const [remainingMs, setRemainingMs] = useState(TEST_MODE.durationMs);
-  const [isTimerActive, setIsTimerActive] = useState(false);
+  const [nowMs, setNowMs] = useState(null);
   const sessionRef = useRef(null);
   const modeRef = useRef(mode);
   const submitLockRef = useRef(false);
@@ -42,23 +41,9 @@ export function useTestSession(mode) {
     const next = stored && !stored.submitted ? stored : createTestSession();
     setSession(next);
     setHydrated(true);
-    setIsTimerActive(Boolean(next.started && next.endsAt));
   } else if (!shouldEnable && hydrated) {
     setHydrated(false);
   }
-
-  const refreshRemaining = useCallback((targetSession) => {
-    if (!targetSession) {
-      setRemainingMs(TEST_MODE.durationMs);
-      return;
-    }
-    if (!targetSession?.started || !targetSession.endsAt) {
-      setRemainingMs(TEST_MODE.durationMs);
-      return;
-    }
-    const ms = Math.max(0, targetSession.endsAt - Date.now());
-    setRemainingMs(ms);
-  }, []);
 
   useEffect(() => {
     sessionRef.current = session;
@@ -73,14 +58,47 @@ export function useTestSession(mode) {
     }
   }, [session]);
 
+  const sessionId = session?.id ?? null;
+  const sessionSubmitted = session?.submitted === true;
+  const sessionStarted = session?.started === true;
+  const sessionEndsAt = session?.endsAt ?? null;
+  const isTimerActive = Boolean(session?.started && session.endsAt);
+  const remainingMs =
+    sessionStarted && sessionEndsAt != null && nowMs != null
+      ? Math.max(0, sessionEndsAt - nowMs)
+      : TEST_MODE.durationMs;
+
   useEffect(() => {
-    if (!session || session.submitted || !session.started || !session.endsAt) {
+    if (!sessionStarted || sessionSubmitted || !sessionEndsAt) {
       return;
     }
-    refreshRemaining(session);
-    const interval = setInterval(() => refreshRemaining(session), 1000);
-    return () => clearInterval(interval);
-  }, [session?.id, session?.submitted, session?.endsAt, session?.started, refreshRemaining]);
+    // The 0ms sample covers a reload, while nowMs is still null. It must not
+    // replace a sample from the last second, or the floored display drops
+    // from 05:00 as soon as the timer starts.
+    const sample = (force) => {
+      const current = sessionRef.current;
+      if (
+        !current ||
+        current.id !== sessionId ||
+        current.submitted ||
+        !current.started ||
+        current.endsAt !== sessionEndsAt
+      ) {
+        return;
+      }
+      const now = Date.now();
+      setNowMs((previous) => {
+        if (!force && previous != null && now - previous < 1000) return previous;
+        return now;
+      });
+    };
+    const timeoutId = setTimeout(() => sample(false), 0);
+    const intervalId = setInterval(() => sample(true), 1000);
+    return () => {
+      clearTimeout(timeoutId);
+      clearInterval(intervalId);
+    };
+  }, [sessionId, sessionSubmitted, sessionStarted, sessionEndsAt]);
 
   const commit = useCallback((next) => {
     sessionRef.current = next;
@@ -92,8 +110,7 @@ export function useTestSession(mode) {
   const startNewSession = useCallback(() => {
     const next = createTestSession();
     submitLockRef.current = false;
-    setIsTimerActive(Boolean(next.started && next.endsAt));
-    setRemainingMs(TEST_MODE.durationMs);
+    setNowMs(Date.now());
     return commit(next);
   }, [commit]);
 
@@ -104,10 +121,9 @@ export function useTestSession(mode) {
     const now = Date.now();
     const endsAt = now + TEST_MODE.durationMs;
     const next = { ...current, started: true, endsAt };
-    setIsTimerActive(true);
-    refreshRemaining(next);
+    setNowMs(now);
     commit(next);
-  }, [commit, refreshRemaining]);
+  }, [commit]);
 
   const updateDraft = useCallback((text) => {
     if (modeRef.current !== CHECKER_MODES.TEST) return;
@@ -122,10 +138,8 @@ export function useTestSession(mode) {
     const current = sessionRef.current;
     if (!current || current.submitted) return current;
     submitLockRef.current = false;
+    setNowMs(Date.now());
     const next = submittedSession(current);
-    if (next.endsAt) {
-      setRemainingMs((prev) => Math.min(prev, Math.max(0, next.endsAt - Date.now())));
-    }
     return commit(next);
   }, [commit]);
 
@@ -154,9 +168,8 @@ export function useTestSession(mode) {
     sessionRef.current = null;
     submitLockRef.current = false;
     removeStoredSession();
+    setNowMs(Date.now());
     setSession(null);
-    setRemainingMs(TEST_MODE.durationMs);
-    setIsTimerActive(false);
     setHydrated(false);
   }, []);
 
