@@ -38,20 +38,26 @@ export function WritingInput({
   surfaceRef = null
 }) {
   const [inputWarning, setInputWarning] = useState("");
-  const [topicRevealActive, setTopicRevealActive] = useState(false);
+  const [topicRevealArmed, setTopicRevealArmed] = useState(false);
   const isTestMode = mode === CHECKER_MODES.TEST;
   const hasTestStarted = Boolean(testSession?.started);
   const wordCount = useMemo(() => countEffectiveWords(text), [text]);
   const formattedTimer = useMemo(() => formatTimer(remainingMs), [remainingMs]);
   const timerButtonDisabled = isChecking || isDisabled || hasTestStarted || !testSession;
 
+  if (!hasTestStarted && topicRevealArmed) {
+    setTopicRevealArmed(false);
+  }
+
   useEffect(() => {
-    if (hasTestStarted) {
-      const frame = requestAnimationFrame(() => setTopicRevealActive(true));
-      return () => cancelAnimationFrame(frame);
+    if (!hasTestStarted) {
+      return;
     }
-    setTopicRevealActive(false);
+    const frame = requestAnimationFrame(() => setTopicRevealArmed(true));
+    return () => cancelAnimationFrame(frame);
   }, [hasTestStarted]);
+
+  const topicRevealActive = hasTestStarted && topicRevealArmed;
 
   const handlePrimaryClick = () => {
     if (cooldown > 0) return;

@@ -6,8 +6,12 @@ import { normalizeText } from "@/lib/normalizeText";
 import { tokenizeHighlight } from "../lib/tokenizeHighlight";
 
 export function useMistakeHighlight(studentText, mistakes) {
-  const [selectedMistakeId, setSelectedMistakeId] = useState(null);
+  const [selection, setSelection] = useState(null);
   const mistakeRefs = useRef({});
+  const selectedMistakeId =
+    selection && selection.studentText === studentText && selection.mistakes === mistakes
+      ? selection.id
+      : null;
 
   const highlightModel = useMemo(() => {
     const mistakeList = Array.isArray(mistakes) ? mistakes : [];
@@ -26,8 +30,24 @@ export function useMistakeHighlight(studentText, mistakes) {
   }, [studentText, mistakes]);
 
   useEffect(() => {
-    setSelectedMistakeId(null);
     mistakeRefs.current = {};
+  }, [studentText, mistakes]);
+
+  const setSelectedMistakeId = useCallback((mistakeId) => {
+    setSelection((current) => {
+      if (!mistakeId) {
+        return current === null ? current : null;
+      }
+      if (
+        current &&
+        current.id === mistakeId &&
+        current.studentText === studentText &&
+        current.mistakes === mistakes
+      ) {
+        return current;
+      }
+      return { id: mistakeId, studentText, mistakes };
+    });
   }, [studentText, mistakes]);
 
   const handleHighlightClick = useCallback(
@@ -42,7 +62,7 @@ export function useMistakeHighlight(studentText, mistakes) {
         target.scrollIntoView({ behavior: "smooth", block: "center" });
       }
     },
-    []
+    [setSelectedMistakeId]
   );
 
   const getMistakeIdForIndex = useCallback(

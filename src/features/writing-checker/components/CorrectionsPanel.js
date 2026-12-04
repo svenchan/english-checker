@@ -218,6 +218,7 @@ export function CorrectionsPanel({
   if (trackedFeedback !== feedback) {
     setTrackedFeedback(feedback);
     setActiveTab("corrections");
+    setMistakeFilter("all");
     setContentRequest({
       status: "idle",
       evaluation: null,
@@ -298,10 +299,6 @@ export function CorrectionsPanel({
     : null;
   const legacyPrep = !allowContentFetch && !storedEvaluation ? legacyTopicFeedback(feedback) : null;
   const loadedEvaluation = contentRequest.status === "ready" ? contentRequest.evaluation : null;
-
-  useEffect(() => {
-    setMistakeFilter("all");
-  }, [feedback]);
 
   useEffect(() => {
     if (!selectedMistakeId || !panelRef.current) return;
