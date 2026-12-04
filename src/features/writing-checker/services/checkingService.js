@@ -3,6 +3,7 @@
 import { ERRORS } from "@/config/errors";
 import { CHECKER_MODES } from "@/config/testMode";
 import { CONTENT_EVAL_MESSAGES } from "@/lib/contentEvalGate";
+import { browserTimeZone, GUEST_TIME_ZONE_HEADER } from "@/lib/guestTimeZone";
 import { parseRetryAfterSeconds } from "@/lib/retryAfter";
 import { studentFacingMessage } from "../lib/checkCooldown";
 
@@ -22,15 +23,20 @@ const CHECK_ENDPOINT = "/api/check";
 export async function submitWritingCheck(payload) {
   const mode =
     payload?.mode === CHECKER_MODES.TEST ? CHECKER_MODES.TEST : CHECKER_MODES.PRACTICE;
+  const timeZone = browserTimeZone();
   const requestPayload = {
     ...payload,
     mode,
-    testMode: mode === CHECKER_MODES.TEST
+    testMode: mode === CHECKER_MODES.TEST,
+    timeZone
   };
 
   const response = await fetch(CHECK_ENDPOINT, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      [GUEST_TIME_ZONE_HEADER]: timeZone
+    },
     body: JSON.stringify(requestPayload)
   });
 

@@ -13,6 +13,7 @@ import {
 } from "../features/writing-checker/lib/topicState";
 import { useTestSession } from "../features/writing-checker/hooks/useTestSession";
 import { CHECKER_MODES, TEST_MODE } from "@/config/testMode";
+import { GuestLimitDialog } from "../features/writing-checker/components/GuestLimitDialog";
 
 export default function Page() {
   const {
@@ -24,7 +25,11 @@ export default function Page() {
     checkError,
     cooldown,
     checkWriting,
-    reset
+    reset,
+    guestDialog,
+    guestDialogMessage,
+    guestLimitNote,
+    closeGuestDialog
   } = useChecker();
   const [topic, setTopic] = useState(() => createDefaultTopicState());
   const [mode, setMode] = useState(CHECKER_MODES.PRACTICE);
@@ -186,6 +191,7 @@ export default function Page() {
               isChecking={isChecking}
               cooldown={cooldown}
               checkError={checkError}
+              guestLimitNote={guestLimitNote}
               isDisabled={!!feedback}
               feedback={feedback}
               onReset={handleReset}
@@ -204,6 +210,11 @@ export default function Page() {
           onSelectMistake={focusMistakeInWriting}
         />
       </div>
+      <GuestLimitDialog
+        open={Boolean(guestDialog)}
+        message={guestDialogMessage}
+        onClose={closeGuestDialog}
+      />
     </div>
   );
 }

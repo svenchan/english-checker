@@ -21,6 +21,12 @@ import {
 } from "@/lib/checkRateLimit";
 import { parseRetryAfterSeconds } from "@/lib/retryAfter";
 import { tryReserveDailyCheck } from "@/lib/dailyCheckCap";
+import {
+  releaseGuestDailyCheck,
+  readGuestDailyLimit,
+  tryReserveGuestDailyCheck
+} from "@/lib/guestDailyCheckCap";
+import { readRequestTimeZone } from "@/lib/guestTimeZone";
 import { scheduleCheckAlerts } from "@/lib/alerts";
 
 // A check can wait in the process-local queue, call Groq, retry JSON
@@ -34,6 +40,16 @@ const CLASS11_API_KEY = process.env.GROQ_API_KEY_11;
 function dailyCapResponse() {
   return NextResponse.json(
     { error: ERRORS.DAILY_CAP_REACHED },
+    { status: HTTP_STATUS.SERVICE_UNAVAILABLE }
+  );
+}
+
+function guestLimitResponse(guestLimit) {
+  return NextResponse.json(
+    {
+      error: ERRORS.GUEST_DAILY_LIMIT_REACHED,
+      guestLimit
+    },
     { status: HTTP_STATUS.SERVICE_UNAVAILABLE }
   );
 }
@@ -119,6 +135,8 @@ export async function POST(req) {
 
       const wordCount = countEffectiveWords(text);
 
+      const timeZone = readRequestTimeZone(r, body);
+
       if (isTestMode && wordCount < TEST_MODE.minWords) {
         const tooShortFeedback = buildTooShortFeedback(topicText);
         const checkId = await persistCheck({
@@ -128,13 +146,16 @@ export async function POST(req) {
           status: "too_short",
           feedback: tooShortFeedback
         });
-        return NextResponse.json(
-          {
-            submissionId: checkId,
-            feedback: tooShortFeedback
-          },
-          { status: HTTP_STATUS.OK }
-        );
+        const guestRead = await readGuestDailyLimit({
+          sessionId: sessionInfo.sessionId,
+          timeZone
+        });
+        const tooShortBody = {
+          submissionId: checkId,
+          feedback: tooShortFeedback
+        };
+        if (guestRead.guestLimit) tooShortBody.guestLimit = guestRead.guestLimit;
+        return NextResponse.json(tooShortBody, { status: HTTP_STATUS.OK });
       }
 
       const consumedAtMs = Date.now();
@@ -145,10 +166,33 @@ export async function POST(req) {
 
       const prompt = buildCheckPrompt(text);
 
-      // Validation, too_short, and the per-session limit returned above, so
-      // they do not take a daily slot. A Groq failure below keeps the slot.
+      // Validation, too_short, and the 60s throttle returned above, so they
+      // do not take a guest slot or a global slot. The guest slot is taken
+      // before the global cap. A global refusal gives the guest slot back.
+      // A Groq failure below keeps both slots.
+      const guestCap = await tryReserveGuestDailyCheck({
+        sessionId: sessionInfo.sessionId,
+        timeZone
+      });
+      if (!guestCap.allowed) {
+        await releaseAcquiredSlot(rateLimit);
+        if (guestCap.reason === "cap" && guestCap.guestLimit) {
+          return guestLimitResponse(guestCap.guestLimit);
+        }
+        return NextResponse.json(
+          { error: ERRORS.SERVER_ERROR },
+          { status: HTTP_STATUS.SERVER_ERROR }
+        );
+      }
+
       const dailyCap = await tryReserveDailyCheck();
       if (!dailyCap.allowed) {
+        if (guestCap.reserved) {
+          await releaseGuestDailyCheck({
+            sessionId: sessionInfo.sessionId,
+            resetAt: guestCap.resetAt
+          });
+        }
         await releaseAcquiredSlot(rateLimit);
         return dailyCapResponse();
       }
@@ -213,6 +257,7 @@ export async function POST(req) {
           submissionId: checkId,
           feedback: parsedFeedback
         };
+        if (guestCap.guestLimit) responseBody.guestLimit = guestCap.guestLimit;
         if (rateLimit.acquired) {
           responseBody.retryAfterSeconds = retryAfterFromTimestamp(consumedAtMs);
         }

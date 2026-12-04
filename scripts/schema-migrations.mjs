@@ -10,7 +10,8 @@ export const SCHEMA_MIGRATIONS = [
   "supabase/migrations/20261130_check_metrics.sql",
   "supabase/migrations/20261130_daily_check_counts.sql",
   "supabase/migrations/20261130_alert_events.sql",
-  "supabase/migrations/20261203_content_eval_count.sql"
+  "supabase/migrations/20261203_content_eval_count.sql",
+  "supabase/migrations/20261204_guest_daily_check_counts.sql"
 ];
 
 const PROTECTED_TABLES = ["teachers", "sessions"];
