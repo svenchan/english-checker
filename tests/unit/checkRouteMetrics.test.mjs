@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { ERRORS } from "../../src/config/errors.js";
 import { GROQ_SETTINGS } from "../../src/config/prompts.js";
-import { buildTooShortFeedback } from "../../src/config/testMode.js";
 import { FALLBACK_GROQ_MODEL } from "../../src/app/api/check/groqFeedback.js";
 import { CHECK_QUEUE_CONCURRENCY, enqueue } from "../../src/app/api/check/queue.js";
 
@@ -107,6 +106,8 @@ describe("POST /api/check metrics passed to saveCheck", { concurrency: 1 }, () =
     assert.equal(savedChecks.length, 1);
     assert.equal(saved.status, "ok");
     assert.equal(saved.mode, "practice");
+    assert.equal(typeof saved.feedback.overallScore, "number");
+    assert.equal(saved.feedback.unscored, undefined);
     assert.equal(saved.model, "openai/gpt-oss-20b-20251112");
     assert.equal(saved.usedFallback, false);
     assert.equal(saved.promptTokens, 210);
@@ -203,9 +204,15 @@ describe("POST /api/check metrics passed to saveCheck", { concurrency: 1 }, () =
     assertMetricsStayOutOfFeedback(saved, body);
   });
 
-  test("a too-short test check is saved without a model call", async () => {
+  test("a 1-14 word test answer is checked, saved as ok, and left unscored", async () => {
+    let calls = 0;
     globalThis.fetch = async () => {
-      throw new Error("Groq should not be called");
+      calls += 1;
+      return jsonResponse(200, feedbackBody({
+        model: "openai/gpt-oss-20b-20251112",
+        promptTokens: 40,
+        completionTokens: 8
+      }));
     };
 
     const response = await POST(checkRequest({
@@ -216,17 +223,56 @@ describe("POST /api/check metrics passed to saveCheck", { concurrency: 1 }, () =
     const body = await response.json();
     const saved = savedChecks.at(-1);
 
+    assert.equal(calls, 1);
     assert.equal(response.status, 200);
-    assert.deepEqual(saved.feedback, buildTooShortFeedback("School trip"));
-    assert.deepEqual(body.feedback, buildTooShortFeedback("School trip"));
-    assert.equal(saved.status, "too_short");
+    assert.equal(body.feedback.status, "ok");
+    assert.equal(body.feedback.unscored, true);
+    assert.equal(body.feedback.overallScore, null);
+    assert.ok(Array.isArray(body.feedback.mistakes));
+    assert.equal(saved.status, "ok");
     assert.equal(saved.mode, "test");
-    assert.equal(saved.model, null);
+    assert.equal(saved.feedback.unscored, true);
+    assert.equal(saved.feedback.overallScore, null);
+    assert.equal(saved.model, "openai/gpt-oss-20b-20251112");
     assert.equal(saved.usedFallback, false);
-    assert.equal(saved.promptTokens, null);
-    assert.equal(saved.completionTokens, null);
+    assert.equal(saved.promptTokens, 40);
+    assert.equal(saved.completionTokens, 8);
     assertDuration(saved);
     assertMetricsStayOutOfFeedback(saved, body);
+  });
+
+  test("a test answer of 15 or more words keeps a numeric score", async () => {
+    const words = ["I", ...Array.from({ length: 14 }, () => "word")].join(" ");
+    const response = await POST(checkRequest({
+      text: `${words}.`,
+      mode: "test",
+      topicText: "School trip"
+    }));
+    const body = await response.json();
+    const saved = savedChecks.at(-1);
+
+    assert.equal(response.status, 200);
+    assert.equal(saved.status, "ok");
+    assert.equal(saved.feedback.unscored, undefined);
+    assert.equal(typeof body.feedback.overallScore, "number");
+    assert.equal(body.feedback.overallScore, saved.feedback.overallScore);
+  });
+
+  test("a test answer with no effective words is not saved and does not call Groq", async () => {
+    globalThis.fetch = async () => {
+      throw new Error("Groq should not be called");
+    };
+
+    const response = await POST(checkRequest({
+      text: "...",
+      mode: "test",
+      topicText: "School trip"
+    }));
+    const body = await response.json();
+
+    assert.equal(response.status, 400);
+    assert.deepEqual(body, { error: ERRORS.NO_TEXT });
+    assert.equal(savedChecks.length, 0);
   });
 
   test("duration_ms includes time spent waiting in the check queue", async () => {

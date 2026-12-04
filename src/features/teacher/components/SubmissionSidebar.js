@@ -1,6 +1,7 @@
 "use client";
 
 import { CHECKER_MODES } from "@/config/testMode";
+import { isUnscoredFeedback, UNSCORED_SCORE_LABEL } from "@/lib/utils";
 
 const PREVIEW_LENGTH = 72;
 
@@ -63,6 +64,9 @@ export function SubmissionSidebar({ checks, selectedId, onSelect }) {
               <p className="mt-1.5 text-sm text-gray-900 line-clamp-3 leading-snug">
                 {truncateText(check.studentText)}
               </p>
+              {isUnscoredFeedback(check.feedback) && (
+                <p className="mt-1 text-xs font-medium text-amber-800">{UNSCORED_SCORE_LABEL}</p>
+              )}
             </button>
           </li>
         );

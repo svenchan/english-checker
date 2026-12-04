@@ -78,12 +78,17 @@ test("too_short submissions stay closed even when the counts would pass", () => 
   assert.equal(result.reason, CONTENT_EVAL_MESSAGES.tooShort);
 });
 
-test("a short test submission is too_short, and a short practice submission is only under the content gate", () => {
+test("a short test answer uses the length message, and only legacy too_short uses the 15-word message", () => {
   const text = writing({ words: 10, sentences: 3 });
-  const testMode = contentEvalGate({ text, topicText: TOPIC, mode: "test" });
-  const practice = contentEvalGate({ text, topicText: TOPIC, mode: "practice" });
+  const testMode = contentEvalGate({ text, topicText: TOPIC, mode: "test", status: "ok" });
+  const practice = contentEvalGate({ text, topicText: TOPIC, mode: "practice", status: "ok" });
+  const legacy = contentEvalGate({ text, topicText: TOPIC, mode: "test", status: "too_short" });
+  const missingStatus = contentEvalGate({ text, topicText: TOPIC, mode: "test" });
   assert.equal(testMode.available, false);
-  assert.equal(testMode.reason, CONTENT_EVAL_MESSAGES.tooShort);
+  assert.equal(testMode.reason, CONTENT_EVAL_MESSAGES.needTopicAndLength);
   assert.equal(practice.available, false);
   assert.equal(practice.reason, CONTENT_EVAL_MESSAGES.needTopicAndLength);
+  assert.equal(legacy.available, false);
+  assert.equal(legacy.reason, CONTENT_EVAL_MESSAGES.tooShort);
+  assert.equal(missingStatus.reason, CONTENT_EVAL_MESSAGES.needTopicAndLength);
 });

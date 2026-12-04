@@ -1,7 +1,7 @@
 // app/page.js
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback, useSyncExternalStore } from "react";
 import { useChecker } from "../features/writing-checker/hooks/useChecker";
 import { Header } from "../features/writing-checker/components/Header";
 import { WritingInput } from "../features/writing-checker/components/WritingInput";
@@ -14,6 +14,29 @@ import {
 import { useTestSession } from "../features/writing-checker/hooks/useTestSession";
 import { CHECKER_MODES, TEST_MODE } from "@/config/testMode";
 import { GuestLimitDialog } from "../features/writing-checker/components/GuestLimitDialog";
+import { countEffectiveWords } from "../lib/wordCount";
+import {
+  getCheckCooldownSnapshot,
+  parseCooldownSnapshot
+} from "../features/writing-checker/lib/checkCooldown";
+import {
+  getClientReadySnapshot,
+  getServerReadySnapshot,
+  readStoredUiMode,
+  subscribeBrowserStore,
+  writeStoredUiMode
+} from "../features/writing-checker/lib/testSession";
+
+function sleep(ms) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function cooldownRemainingMs() {
+  const parsed = parseCooldownSnapshot(getCheckCooldownSnapshot());
+  return (parsed?.remainingSeconds ?? 0) * 1000;
+}
 
 export default function Page() {
   const {
@@ -32,13 +55,27 @@ export default function Page() {
     closeGuestDialog
   } = useChecker();
   const [topic, setTopic] = useState(() => createDefaultTopicState());
+  const clientReady = useSyncExternalStore(
+    subscribeBrowserStore,
+    getClientReadySnapshot,
+    getServerReadySnapshot
+  );
+  const storedMode = useSyncExternalStore(
+    subscribeBrowserStore,
+    readStoredUiMode,
+    () => CHECKER_MODES.PRACTICE
+  );
   const [mode, setMode] = useState(CHECKER_MODES.PRACTICE);
+  const [appliedStoredMode, setAppliedStoredMode] = useState(false);
   const {
     session: testSession,
     remainingMs,
     startNewSession,
     startTimer,
-    markSubmitted
+    updateDraft,
+    markSubmitted,
+    beginSubmit,
+    clearInFlight
   } = useTestSession(mode);
   const surfaceRef = useRef(null);
 
@@ -54,21 +91,45 @@ export default function Page() {
   }, []);
 
   const previousModeRef = useRef(mode);
+  const appliedModeRef = useRef(false);
+  const submitRef = useRef(async () => {});
+  const autoStartedRef = useRef(null);
+  const sessionRef = useRef(testSession);
+  const textRef = useRef(studentText);
+
+  if (clientReady && !appliedStoredMode) {
+    setAppliedStoredMode(true);
+    if (storedMode !== mode) setMode(storedMode);
+  }
+
+  if (
+    clientReady &&
+    mode === CHECKER_MODES.TEST &&
+    testSession?.started &&
+    !testSession.submitted &&
+    !studentText &&
+    testSession.draft
+  ) {
+    setStudentText(testSession.draft);
+  }
+
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const storedMode = window.sessionStorage.getItem(TEST_MODE.uiModeStorageKey);
-    if (storedMode === CHECKER_MODES.TEST) {
-      setMode(CHECKER_MODES.TEST);
-      previousModeRef.current = CHECKER_MODES.TEST;
+    sessionRef.current = testSession;
+    textRef.current = studentText;
+  });
+
+  useEffect(() => {
+    if (!clientReady) return;
+    writeStoredUiMode(mode);
+  }, [clientReady, mode]);
+
+  useEffect(() => {
+    if (!clientReady) return;
+    if (!appliedModeRef.current) {
+      appliedModeRef.current = true;
+      previousModeRef.current = mode;
+      return;
     }
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    window.sessionStorage.setItem(TEST_MODE.uiModeStorageKey, mode);
-  }, [mode]);
-
-  useEffect(() => {
     if (previousModeRef.current !== mode) {
       const enteredTimeAttack =
         mode === CHECKER_MODES.TEST &&
@@ -81,7 +142,16 @@ export default function Page() {
       }
       previousModeRef.current = mode;
     }
-  }, [mode, reset]);
+  }, [clientReady, mode, reset]);
+
+  useEffect(() => {
+    const flush = () => {
+      if (mode !== CHECKER_MODES.TEST) return;
+      updateDraft(textRef.current);
+    };
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, [mode, updateDraft]);
 
   const handleModeChange = (nextMode) => {
     if (nextMode === mode) return;
@@ -97,46 +167,108 @@ export default function Page() {
     await checkWriting({ topicText, mode: CHECKER_MODES.PRACTICE });
   };
 
+  const handleStudentTextChange = (value) => {
+    setStudentText(value);
+    textRef.current = value;
+    if (mode === CHECKER_MODES.TEST) {
+      updateDraft(value);
+    }
+  };
+
   const handleTestSubmit = useCallback(
     async (trigger = "manual") => {
+      const current = sessionRef.current;
       if (
         mode !== CHECKER_MODES.TEST ||
-        !testSession ||
-        !testSession.started ||
-        testSession.submitted
+        !current?.started ||
+        current.submitted
       ) {
         return;
       }
+      if (trigger === "auto" && current.inFlight) return;
+
+      let textToSend = trigger === "auto" ? (current.draft || "") : textRef.current;
+      if (trigger === "auto") {
+        if (current.endsAt != null && current.endsAt > Date.now()) {
+          await sleep(current.endsAt - Date.now());
+        }
+        const sessionId = current.id;
+        let latest = sessionRef.current;
+        if (!latest || latest.id !== sessionId || latest.submitted || latest.inFlight) return;
+        for (let attempt = 0; attempt < 4 && cooldownRemainingMs() > 0; attempt += 1) {
+          await sleep(cooldownRemainingMs() + 50);
+          latest = sessionRef.current;
+          if (!latest || latest.id !== sessionId || latest.submitted) return;
+        }
+        if (cooldownRemainingMs() > 0) return;
+        latest = sessionRef.current;
+        if (!latest || latest.id !== sessionId || latest.submitted || latest.inFlight) return;
+        textToSend = latest.draft || "";
+        if (countEffectiveWords(textToSend) === 0) {
+          reset();
+          startNewSession();
+          return;
+        }
+      } else if (countEffectiveWords(textToSend) === 0) {
+        return;
+      }
+
+      const locked = beginSubmit();
+      if (!locked) return;
 
       try {
         const result = await checkWriting({
-          topicText: testSession.topic,
+          text: textToSend,
+          topicText: locked.topic,
           mode: CHECKER_MODES.TEST,
           metadata: {
             trigger,
-            testSessionId: testSession.id
+            testSessionId: locked.id
           }
         });
-        if (result) markSubmitted();
+        if (result) {
+          markSubmitted();
+        } else {
+          clearInFlight();
+        }
       } catch (error) {
+        clearInFlight();
         console.error("テストモードの提出に失敗しました", error);
       }
     },
-    [checkWriting, markSubmitted, mode, testSession]
+    [beginSubmit, checkWriting, clearInFlight, markSubmitted, mode, reset, startNewSession]
   );
 
   useEffect(() => {
-    if (!testSession || testSession.submitted) {
-      return;
-    }
-    const remaining = Math.max(0, testSession.endsAt - Date.now());
+    submitRef.current = handleTestSubmit;
+  });
+
+  const expirySessionId = testSession?.id ?? null;
+  const expiryEndsAt = testSession?.endsAt ?? null;
+  const expirySubmitted = testSession?.submitted === true;
+  const expiryStarted = testSession?.started === true;
+  const expiryInFlight = testSession?.inFlight === true;
+
+  useEffect(() => {
+    if (!clientReady) return;
+    const session = sessionRef.current;
+    if (!session || session.submitted || !session.started || !session.endsAt) return;
+    if (session.inFlight) return;
+    if (autoStartedRef.current === session.id) return;
+
+    const remaining = Math.max(0, session.endsAt - Date.now());
+    const fire = () => {
+      if (autoStartedRef.current === session.id) return;
+      autoStartedRef.current = session.id;
+      void submitRef.current("auto");
+    };
     if (remaining <= 0) {
-      handleTestSubmit("auto");
+      fire();
       return;
     }
-    const timeout = setTimeout(() => handleTestSubmit("auto"), remaining);
+    const timeout = setTimeout(fire, remaining);
     return () => clearTimeout(timeout);
-  }, [handleTestSubmit, testSession]);
+  }, [clientReady, expirySessionId, expiryEndsAt, expirySubmitted, expiryStarted, expiryInFlight]);
 
   const handleCheck = async () => {
     if (mode === CHECKER_MODES.TEST) {
@@ -186,7 +318,7 @@ export default function Page() {
               onTestTimerStart={startTimer}
               onExitTimeAttack={handleExitTimeAttack}
               text={studentText}
-              onChange={setStudentText}
+              onChange={handleStudentTextChange}
               onCheck={handleCheck}
               isChecking={isChecking}
               cooldown={cooldown}

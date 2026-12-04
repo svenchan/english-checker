@@ -1,7 +1,7 @@
 // hooks/useChecker.js
 "use client";
 
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ERRORS } from "@/config/errors";
 import { CHECKER_MODES } from "@/config/testMode";
 import { browserTimeZone } from "@/lib/guestTimeZone";
@@ -44,6 +44,8 @@ export function useChecker() {
   const [loadFinalClosed, setLoadFinalClosed] = useState(false);
   const [guestLimitNote, setGuestLimitNote] = useState("");
   const checkingRef = useRef(false);
+  const studentTextRef = useRef("");
+  const checkedLimitRef = useRef(null);
   const loadedLimit = useSyncExternalStore(
     subscribeGuestLimit,
     getGuestLimitSnapshot,
@@ -82,6 +84,11 @@ export function useChecker() {
     setDialogOverride(null);
   }, [activeLimit, guestDialog]);
 
+  useEffect(() => {
+    studentTextRef.current = studentText;
+    checkedLimitRef.current = checkedLimit;
+  });
+
   const applyCountedLimit = (limit) => {
     if (!limit || typeof limit !== "object") return;
     setCheckedLimit(limit);
@@ -94,19 +101,22 @@ export function useChecker() {
     }
   };
 
-  const checkWriting = async (options = {}) => {
+  const checkWriting = useCallback(async (options = {}) => {
     const {
       topicText = null,
       mode = CHECKER_MODES.PRACTICE,
-      metadata = {}
+      metadata = {},
+      text: textOverride
     } = options;
+    const text = typeof textOverride === "string" ? textOverride : studentTextRef.current;
 
-    if (checkingRef.current || isChecking || cooldown > 0) return null;
-    if (mode === CHECKER_MODES.PRACTICE && !studentText.trim()) return null;
+    const cooling = parseCooldownSnapshot(getCheckCooldownSnapshot());
+    if (checkingRef.current || (cooling?.remainingSeconds ?? 0) > 0) return null;
+    if (mode === CHECKER_MODES.PRACTICE && !text.trim()) return null;
 
-    const knownLimit = checkedLimit || getGuestLimitSnapshot();
+    const knownLimit = checkedLimitRef.current || getGuestLimitSnapshot();
     if (knownLimit && Number(knownLimit.remaining) === 0) {
-      if (checkedLimit !== knownLimit) setCheckedLimit(knownLimit);
+      if (checkedLimitRef.current !== knownLimit) setCheckedLimit(knownLimit);
       setDialogOverride("final");
       return null;
     }
@@ -119,7 +129,7 @@ export function useChecker() {
 
     try {
       const payload = {
-        text: studentText,
+        text,
         topicText: topicText ?? null,
         mode,
         ...metadata
@@ -169,7 +179,7 @@ export function useChecker() {
       checkingRef.current = false;
       setIsChecking(false);
     }
-  };
+  }, []);
 
   const reset = () => {
     setStudentText("");

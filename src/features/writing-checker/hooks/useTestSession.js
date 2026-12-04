@@ -1,46 +1,51 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { CHECKER_MODES, TEST_MODE } from "@/config/testMode";
-import { createTestSession, isValidTestSession } from "../lib/testSession";
-
-function readStoredSession() {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.sessionStorage.getItem(TEST_MODE.storageKey);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return isValidTestSession(parsed) ? parsed : null;
-  } catch (error) {
-    console.warn("Failed to parse stored test session", error);
-    return null;
-  }
-}
-
-function persistSession(session) {
-  if (typeof window === "undefined") return;
-  try {
-    window.sessionStorage.setItem(TEST_MODE.storageKey, JSON.stringify(session));
-  } catch (error) {
-    console.warn("Failed to persist test session", error);
-  }
-}
-
-function removeStoredSession() {
-  if (typeof window === "undefined") return;
-  try {
-    window.sessionStorage.removeItem(TEST_MODE.storageKey);
-  } catch (error) {
-    console.warn("Failed to remove test session", error);
-  }
-}
+import {
+  createTestSession,
+  getClientReadySnapshot,
+  getServerReadySnapshot,
+  normalizeDraft,
+  parseStoredSession,
+  readStoredSessionRaw,
+  removeStoredSession,
+  subscribeBrowserStore,
+  submittedSession,
+  withDraft,
+  writeStoredSession
+} from "../lib/testSession";
 
 export function useTestSession(mode) {
+  const clientReady = useSyncExternalStore(
+    subscribeBrowserStore,
+    getClientReadySnapshot,
+    getServerReadySnapshot
+  );
+  const storedRaw = useSyncExternalStore(
+    subscribeBrowserStore,
+    readStoredSessionRaw,
+    () => ""
+  );
   const [session, setSession] = useState(null);
+  const [hydrated, setHydrated] = useState(false);
   const [remainingMs, setRemainingMs] = useState(TEST_MODE.durationMs);
   const [isTimerActive, setIsTimerActive] = useState(false);
+  const sessionRef = useRef(null);
+  const modeRef = useRef(mode);
+  const submitLockRef = useRef(false);
 
   const shouldEnable = mode === CHECKER_MODES.TEST;
+
+  if (shouldEnable && clientReady && !hydrated) {
+    const stored = parseStoredSession(storedRaw);
+    const next = stored && !stored.submitted ? stored : createTestSession();
+    setSession(next);
+    setHydrated(true);
+    setIsTimerActive(Boolean(next.started && next.endsAt));
+  } else if (!shouldEnable && hydrated) {
+    setHydrated(false);
+  }
 
   const refreshRemaining = useCallback((targetSession) => {
     if (!targetSession) {
@@ -55,33 +60,18 @@ export function useTestSession(mode) {
     setRemainingMs(ms);
   }, []);
 
-  const hydrateSession = useCallback(() => {
-    if (!shouldEnable) {
-      return;
-    }
-    const existing = readStoredSession();
-    if (existing && !existing.submitted) {
-      setSession(existing);
-      setIsTimerActive(Boolean(existing.started && existing.endsAt));
-      if (existing.started && existing.endsAt) {
-        refreshRemaining(existing);
-      } else {
-        setRemainingMs(TEST_MODE.durationMs);
-      }
-      return;
-    }
-    const next = createTestSession();
-    setSession(next);
-    setIsTimerActive(false);
-    setRemainingMs(TEST_MODE.durationMs);
-    persistSession(next);
-  }, [refreshRemaining, shouldEnable]);
+  useEffect(() => {
+    sessionRef.current = session;
+    modeRef.current = mode;
+  });
 
   useEffect(() => {
-    if (shouldEnable) {
-      hydrateSession();
+    if (!session) return;
+    const stored = parseStoredSession(readStoredSessionRaw());
+    if (!stored || stored.id !== session.id) {
+      writeStoredSession(session);
     }
-  }, [hydrateSession, shouldEnable]);
+  }, [session]);
 
   useEffect(() => {
     if (!session || session.submitted || !session.started || !session.endsAt) {
@@ -92,51 +82,82 @@ export function useTestSession(mode) {
     return () => clearInterval(interval);
   }, [session?.id, session?.submitted, session?.endsAt, session?.started, refreshRemaining]);
 
-  const startNewSession = useCallback(() => {
-    const next = createTestSession();
+  const commit = useCallback((next) => {
+    sessionRef.current = next;
+    writeStoredSession(next);
     setSession(next);
-    setIsTimerActive(Boolean(next.started && next.endsAt));
-    if (next.started && next.endsAt) {
-      refreshRemaining(next);
-    } else {
-      setRemainingMs(TEST_MODE.durationMs);
-    }
-    persistSession(next);
     return next;
-  }, [refreshRemaining]);
-
-  const startTimer = useCallback(() => {
-    setSession((current) => {
-      if (!current) return current;
-      if (current.started && current.endsAt) return current;
-      const now = Date.now();
-      const endsAt = now + TEST_MODE.durationMs;
-      const next = { ...current, started: true, endsAt };
-      setIsTimerActive(true);
-      persistSession(next);
-      refreshRemaining(next);
-      return next;
-    });
-  }, [refreshRemaining]);
-
-  const markSubmitted = useCallback(() => {
-    setSession((current) => {
-      if (!current) return current;
-      if (current.submitted) return current;
-      const next = { ...current, submitted: true };
-      persistSession(next);
-      if (next.endsAt) {
-        setRemainingMs((prev) => Math.min(prev, Math.max(0, next.endsAt - Date.now())));
-      }
-      return next;
-    });
   }, []);
 
+  const startNewSession = useCallback(() => {
+    const next = createTestSession();
+    submitLockRef.current = false;
+    setIsTimerActive(Boolean(next.started && next.endsAt));
+    setRemainingMs(TEST_MODE.durationMs);
+    return commit(next);
+  }, [commit]);
+
+  const startTimer = useCallback(() => {
+    const current = sessionRef.current;
+    if (!current) return;
+    if (current.started && current.endsAt) return;
+    const now = Date.now();
+    const endsAt = now + TEST_MODE.durationMs;
+    const next = { ...current, started: true, endsAt };
+    setIsTimerActive(true);
+    refreshRemaining(next);
+    commit(next);
+  }, [commit, refreshRemaining]);
+
+  const updateDraft = useCallback((text) => {
+    if (modeRef.current !== CHECKER_MODES.TEST) return;
+    const current = sessionRef.current;
+    if (!current?.started || current.submitted) return;
+    const draft = normalizeDraft(text);
+    if (current.draft === draft) return;
+    commit(withDraft(current, draft));
+  }, [commit]);
+
+  const markSubmitted = useCallback(() => {
+    const current = sessionRef.current;
+    if (!current || current.submitted) return current;
+    submitLockRef.current = false;
+    const next = submittedSession(current);
+    if (next.endsAt) {
+      setRemainingMs((prev) => Math.min(prev, Math.max(0, next.endsAt - Date.now())));
+    }
+    return commit(next);
+  }, [commit]);
+
+  const clearInFlight = useCallback(() => {
+    submitLockRef.current = false;
+    const current = sessionRef.current;
+    if (!current || !current.inFlight) return current;
+    return commit({ ...current, inFlight: false });
+  }, [commit]);
+
+  /**
+   * Sets the in-flight flag in the ref and in sessionStorage before any fetch.
+   * A second caller in this tab gets null until the first finishes.
+   * A flag left from a previous page load does not block a manual submit:
+   * the lock ref starts false after a reload.
+   */
+  const beginSubmit = useCallback(() => {
+    if (submitLockRef.current) return null;
+    const current = sessionRef.current;
+    if (!current?.started || current.submitted) return null;
+    submitLockRef.current = true;
+    return commit({ ...current, inFlight: true });
+  }, [commit]);
+
   const clearSession = useCallback(() => {
-    setSession(null);
+    sessionRef.current = null;
+    submitLockRef.current = false;
     removeStoredSession();
+    setSession(null);
     setRemainingMs(TEST_MODE.durationMs);
     setIsTimerActive(false);
+    setHydrated(false);
   }, []);
 
   return {
@@ -144,10 +165,13 @@ export function useTestSession(mode) {
     remainingMs,
     isTimerActive,
     shouldEnable,
-    hydrateSession,
+    clientReady,
     startNewSession,
     startTimer,
+    updateDraft,
     markSubmitted,
+    beginSubmit,
+    clearInFlight,
     clearSession
   };
 }

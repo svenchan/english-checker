@@ -4,6 +4,7 @@ import { buildCheckPrompt } from "../../src/config/prompts.js";
 import { CHECKER_MODES, buildTooShortFeedback } from "../../src/config/testMode.js";
 import { validateAndFixResponse } from "../../src/lib/validators.js";
 import { sanitizeInput } from "../../src/lib/sanitize.js";
+import { buildCopyText, UNSCORED_SCORE_LABEL } from "../../src/lib/utils.js";
 
 function generateSampleText(length = 600) {
   return Array.from({ length }, (_, idx) => String.fromCharCode(65 + (idx % 26))).join("");
@@ -74,6 +75,24 @@ test("sanitizeInput strips HTML tags and scripts", () => {
   const unsafe = '<script>alert("x")</script><div>Hello <b>world</b>!</div>';
   const sanitized = sanitizeInput(unsafe);
   assert.equal(sanitized, "Hello world!");
+});
+
+test("an unscored test answer copies the no-score label and keeps the mistakes", () => {
+  const text = "I word word.";
+  const feedback = {
+    status: "ok",
+    unscored: true,
+    overallScore: null,
+    mistakes: [{ original: "word", corrected: "words", explanation: "note" }]
+  };
+  const copy = buildCopyText(text, feedback);
+  assert.match(copy, new RegExp(`【スコア】\\n${UNSCORED_SCORE_LABEL}`));
+  assert.match(copy, /word → words/);
+  assert.equal(copy.includes("null"), false);
+
+  const legacy = buildCopyText(text, buildTooShortFeedback("Sample Topic"));
+  assert.match(legacy, /【スコア】\n0点/);
+  assert.equal(legacy.includes(UNSCORED_SCORE_LABEL), false);
 });
 
 test("buildTooShortFeedback returns deterministic payload", () => {

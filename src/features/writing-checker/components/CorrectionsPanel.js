@@ -7,7 +7,7 @@ import { Icons } from "@/shared/components/ui/Icons";
 import { Tooltip } from "@/shared/components/ui/Tooltip";
 import { CONTENT_EVAL_MESSAGES, contentEvalCacheKey, contentEvalDisabledReason, contentEvalGate } from "@/lib/contentEvalGate";
 import { hasContentEvaluation, ON_TOPIC_LABELS, validateContentEvaluation } from "@/lib/contentEvaluation";
-import { buildCopyText, getMistakeTypeColor, getMistakeTypeLabel, getScoreColor } from "@/lib/utils";
+import { buildCopyText, getMistakeTypeColor, getMistakeTypeLabel, scoreLabel, scoreLabelClass } from "@/lib/utils";
 import { countEffectiveWords, countSentences } from "@/lib/wordCount";
 import { requestContentEvaluation } from "../services/checkingService";
 
@@ -248,12 +248,8 @@ export function CorrectionsPanel({
   const tipsBorder = isTestMode ? "border-red-100" : "border-sky-100";
   const tipsTitle = isTestMode ? "text-red-700" : "text-sky-700";
 
-  const scoreColor = !feedback
-    ? ""
-    : isTooShort
-      ? "text-amber-700 bg-amber-100"
-      : getScoreColor(feedback.overallScore);
-  const scoreDisplay = !feedback ? "" : isTooShort ? "未採点" : `${feedback.overallScore}点`;
+  const scoreColor = scoreLabelClass(feedback);
+  const scoreDisplay = scoreLabel(feedback);
   const summaryText = !feedback
     ? ""
     : isTooShort
