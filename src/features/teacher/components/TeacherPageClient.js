@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { CHECKER_MODES } from "@/config/testMode";
 import { Header } from "@/features/writing-checker/components/Header";
@@ -46,19 +46,16 @@ export function TeacherPageClient({
     return checks[0]?.id ?? null;
   });
 
-  useEffect(() => {
-    if (!checks.length) {
-      setSelectedId(null);
-      return;
-    }
-    if (!checks.some((check) => check.id === selectedId)) {
-      setSelectedId(checks[0].id);
-    }
-  }, [checks, selectedId]);
+  let effectiveSelectedId = null;
+  if (checks.length) {
+    effectiveSelectedId = checks.some((check) => check.id === selectedId)
+      ? selectedId
+      : checks[0].id;
+  }
 
   const selectedCheck = useMemo(
-    () => checks.find((check) => check.id === selectedId) ?? null,
-    [checks, selectedId]
+    () => checks.find((check) => check.id === effectiveSelectedId) ?? null,
+    [checks, effectiveSelectedId]
   );
 
   const headerMode = selectedCheck?.mode === CHECKER_MODES.TEST ? CHECKER_MODES.TEST : CHECKER_MODES.PRACTICE;
@@ -125,7 +122,7 @@ export function TeacherPageClient({
             ) : (
               <SubmissionSidebar
                 checks={checks}
-                selectedId={selectedId}
+                selectedId={effectiveSelectedId}
                 onSelect={setSelectedId}
               />
             )}
