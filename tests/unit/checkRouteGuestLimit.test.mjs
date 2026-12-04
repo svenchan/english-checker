@@ -186,7 +186,7 @@ describe("POST /api/check guest daily limit", { concurrency: 1 }, () => {
     assert.equal(JSON.stringify(blockedBody).includes("SAMPLE_SENTENCE_FOR_LIMIT"), false);
   });
 
-  test("validation, too_short, and the 60s throttle do not take a guest slot", async () => {
+  test("validation and the 60s throttle do not take a guest slot", async () => {
     const noText = await POST(checkRequest({ text: "  " }));
     assert.equal(noText.status, HTTP_STATUS.BAD_REQUEST);
     assert.equal((await noText.json()).error, ERRORS.NO_TEXT);
@@ -197,15 +197,13 @@ describe("POST /api/check guest daily limit", { concurrency: 1 }, () => {
     const noTopic = await POST(checkRequest({ text: STUDENT, mode: "test" }));
     assert.equal((await noTopic.json()).error, ERRORS.NO_TOPIC);
 
-    const tooShort = await POST(checkRequest({
-      text: "I like cats.",
+    const emptyTest = await POST(checkRequest({
+      text: "...",
       mode: "test",
       topicText: "animals"
     }));
-    const tooShortBody = await tooShort.json();
-    assert.equal(tooShort.status, HTTP_STATUS.OK);
-    assert.equal(tooShortBody.feedback.status, "too_short");
-    assert.equal(tooShortBody.guestLimit.used, 0);
+    assert.equal(emptyTest.status, HTTP_STATUS.BAD_REQUEST);
+    assert.equal((await emptyTest.json()).error, ERRORS.NO_TEXT);
     assert.equal(guestDb.calls.filter((call) => call.text.includes("insert into")).length, 0);
 
     setCheckRateLimitConsumeForTests(async () => ({
@@ -226,6 +224,26 @@ describe("POST /api/check guest daily limit", { concurrency: 1 }, () => {
     assert.equal(guestDb.calls.filter((call) => call.text.includes("insert into")).length, 0);
     assert.equal(dailyDb.calls.length, 0);
     assert.equal(fetchCalls, 0);
+  });
+
+  test("a 1-14 word test answer takes a guest slot and stays unscored", async () => {
+    const response = await POST(checkRequest({
+      text: "I like cats.",
+      mode: "test",
+      topicText: "animals"
+    }));
+    const body = await response.json();
+
+    assert.equal(response.status, HTTP_STATUS.OK);
+    assert.equal(body.feedback.status, "ok");
+    assert.equal(body.feedback.unscored, true);
+    assert.equal(body.feedback.overallScore, null);
+    assert.ok(Array.isArray(body.feedback.mistakes));
+    assert.equal(body.guestLimit.used, 1);
+    assert.equal(body.guestLimit.remaining, 19);
+    assert.equal(fetchCalls, 1);
+    assert.equal(guestDb.calls.filter((call) => call.text.includes("insert into")).length, 1);
+    assert.equal(dailyDb.calls.length, 1);
   });
 
   test("a global cap refusal releases the guest slot and keeps the global response", async () => {

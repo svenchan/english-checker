@@ -168,22 +168,21 @@ describe("POST /api/check daily cap", { concurrency: 1 }, () => {
     assertLogsHideStudentText();
   });
 
-  test("too_short and validation failures do not consume a slot", async () => {
+  test("a short test answer takes a slot, and validation failures do not", async () => {
     process.env.DAILY_CHECK_CAP = "1";
     const longEnough = "i like cats and dogs and birds and fish and rabbits and hamsters very much today.";
 
-    const tooShort = await POST(checkRequest({
-      text: "I like cats.",
+    const emptyTest = await POST(checkRequest({
+      text: "...",
       mode: "test",
       topicText: "animals"
     }));
-    const tooShortBody = await tooShort.json();
     const noText = await POST(checkRequest({ text: "  " }));
     const tooLong = await POST(checkRequest({ text: "a".repeat(MAX_CHAR_COUNT + 1) }));
     const noTopic = await POST(checkRequest({ text: longEnough, mode: "test" }));
 
-    assert.equal(tooShort.status, HTTP_STATUS.OK);
-    assert.equal(tooShortBody.feedback.status, "too_short");
+    assert.equal(emptyTest.status, HTTP_STATUS.BAD_REQUEST);
+    assert.equal((await emptyTest.json()).error, ERRORS.NO_TEXT);
     assert.equal((await noText.json()).error, ERRORS.NO_TEXT);
     assert.equal(noText.status, HTTP_STATUS.BAD_REQUEST);
     assert.equal((await tooLong.json()).error, ERRORS.TEXT_TOO_LONG);
@@ -191,14 +190,19 @@ describe("POST /api/check daily cap", { concurrency: 1 }, () => {
     assert.equal(fetchCalls, 0);
     assert.equal(db.calls.length, 0);
 
-    const allowed = await POST(checkRequest({
-      text: longEnough,
+    const short = await POST(checkRequest({
+      text: "I like cats.",
       mode: "test",
       topicText: "animals"
     }));
+    const shortBody = await short.json();
     const blocked = await POST(checkRequest());
 
-    assert.equal(allowed.status, HTTP_STATUS.OK);
+    assert.equal(short.status, HTTP_STATUS.OK);
+    assert.equal(shortBody.feedback.status, "ok");
+    assert.equal(shortBody.feedback.unscored, true);
+    assert.equal(shortBody.feedback.overallScore, null);
+    assert.ok(Array.isArray(shortBody.feedback.mistakes));
     assert.equal(blocked.status, HTTP_STATUS.SERVICE_UNAVAILABLE);
     assert.deepEqual(await blocked.json(), { error: ERRORS.DAILY_CAP_REACHED });
     assert.equal(fetchCalls, 1);

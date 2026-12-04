@@ -10,7 +10,7 @@ import { metricsFromGroq } from "@/lib/checkMetrics";
 import { MAX_CHAR_COUNT } from "@/features/writing-checker/constants";
 import { sanitizeInput } from "@/lib/sanitize";
 import { normalizeTopicText } from "@/lib/normalizeTopicText";
-import { CHECKER_MODES, TEST_MODE, buildTooShortFeedback } from "@/config/testMode";
+import { CHECKER_MODES, TEST_MODE } from "@/config/testMode";
 import { countEffectiveWords } from "@/lib/wordCount";
 import { attachGuestCookie, getGuestSession } from "@/lib/guestSession";
 import {
@@ -23,7 +23,6 @@ import { parseRetryAfterSeconds } from "@/lib/retryAfter";
 import { tryReserveDailyCheck } from "@/lib/dailyCheckCap";
 import {
   releaseGuestDailyCheck,
-  readGuestDailyLimit,
   tryReserveGuestDailyCheck
 } from "@/lib/guestDailyCheckCap";
 import { readRequestTimeZone } from "@/lib/guestTimeZone";
@@ -137,25 +136,10 @@ export async function POST(req) {
 
       const timeZone = readRequestTimeZone(r, body);
 
-      if (isTestMode && wordCount < TEST_MODE.minWords) {
-        const tooShortFeedback = buildTooShortFeedback(topicText);
-        const checkId = await persistCheck({
-          studentText: text,
-          topicText,
-          mode: requestedMode,
-          status: "too_short",
-          feedback: tooShortFeedback
-        });
-        const guestRead = await readGuestDailyLimit({
-          sessionId: sessionInfo.sessionId,
-          timeZone
-        });
-        const tooShortBody = {
-          submissionId: checkId,
-          feedback: tooShortFeedback
-        };
-        if (guestRead.guestLimit) tooShortBody.guestLimit = guestRead.guestLimit;
-        return NextResponse.json(tooShortBody, { status: HTTP_STATUS.OK });
+      // A test answer with no effective words is not saved. 1–14 words continue
+      // into the normal check below and come back status "ok" with no score.
+      if (isTestMode && wordCount === 0) {
+        return NextResponse.json({ error: ERRORS.NO_TEXT }, { status: HTTP_STATUS.BAD_REQUEST });
       }
 
       const consumedAtMs = Date.now();
@@ -166,8 +150,9 @@ export async function POST(req) {
 
       const prompt = buildCheckPrompt(text);
 
-      // Validation, too_short, and the 60s throttle returned above, so they
-      // do not take a guest slot or a global slot. The guest slot is taken
+      // Validation and the 60s throttle returned above, so they do not take
+      // a guest slot or a global slot. A test answer of 1–14 words does.
+      // The guest slot is taken
       // before the global cap. A global refusal gives the guest slot back.
       // A Groq failure below keeps both slots.
       const guestCap = await tryReserveGuestDailyCheck({
@@ -243,6 +228,17 @@ export async function POST(req) {
         if (parsedFeedback) {
           parsedFeedback.topicText = topicText || null;
           parsedFeedback = applyFeedbackPolicy(text, parsedFeedback);
+          // Practice mode still scores short writing. A test answer under
+          // minWords keeps the mistake list, but overallScore is null and
+          // unscored is true. Status stays "ok". Older too_short rows are
+          // left as they were; this path does not write that status.
+          if (isTestMode && wordCount < TEST_MODE.minWords) {
+            parsedFeedback = {
+              ...parsedFeedback,
+              overallScore: null,
+              unscored: true
+            };
+          }
         }
 
         const checkId = await persistCheck({

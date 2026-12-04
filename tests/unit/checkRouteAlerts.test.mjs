@@ -140,7 +140,7 @@ describe("POST /api/check alerts stay off the student response", { concurrency: 
     assertNoPrivate(info);
   });
 
-  test("too_short is not reported as a check error", async () => {
+  test("a short test answer is not reported as a check error", async () => {
     process.env.ALERT_GITHUB_TOKEN = TOKEN;
     delete process.env.DATABASE_URL;
     const keys = [];
@@ -149,9 +149,7 @@ describe("POST /api/check alerts stay off the student response", { concurrency: 
       return [{ alert_key: values[0] }];
     });
     const github = holdGithub();
-    globalThis.fetch = async () => {
-      throw new Error("Groq should not be called");
-    };
+    globalThis.fetch = async () => groqOk();
 
     const response = await POST(
       checkRequest({ text: "Too short.", mode: "test", topicText: "My topic" })
@@ -160,7 +158,10 @@ describe("POST /api/check alerts stay off the student response", { concurrency: 
     await flushScheduledAlerts();
 
     assert.equal(response.status, HTTP_STATUS.OK);
-    assert.equal(body.feedback.status, "too_short");
+    assert.equal(body.feedback.status, "ok");
+    assert.equal(body.feedback.unscored, true);
+    assert.equal(body.feedback.overallScore, null);
+    assert.ok(Array.isArray(body.feedback.mistakes));
     assert.deepEqual(keys, []);
     assert.equal(github.calls.length, 0);
     github.release();

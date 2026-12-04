@@ -242,12 +242,12 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
     const underSentences = await POST(contentRequest({ text: twoSentences, topicText: TOPIC }));
     assert.deepEqual(await underSentences.json(), { error: CONTENT_EVAL_MESSAGES.needTopicAndLength });
 
-    const tooShort = await POST(contentRequest({
+    const shortTest = await POST(contentRequest({
       text: writing({ words: 10, sentences: 3 }),
       topicText: TOPIC,
       mode: "test"
     }));
-    assert.deepEqual(await tooShort.json(), { error: CONTENT_EVAL_MESSAGES.tooShort });
+    assert.deepEqual(await shortTest.json(), { error: CONTENT_EVAL_MESSAGES.needTopicAndLength });
     assert.equal(fetchCalls.length, 0);
   });
 

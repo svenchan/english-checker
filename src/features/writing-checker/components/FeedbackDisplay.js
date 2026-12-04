@@ -2,7 +2,7 @@
 "use client";
 
 import { useState } from "react";
-import { getScoreColor, buildCopyText } from "@/lib/utils";
+import { buildCopyText, scoreLabel, scoreLabelClass } from "@/lib/utils";
 import { CHECKER_MODES, TEST_MODE } from "@/config/testMode";
 import { Icons } from "@/shared/components/ui/Icons";
 import { Tooltip } from "@/shared/components/ui/Tooltip";
@@ -20,10 +20,8 @@ export function FeedbackDisplay({
 
   const hasNoMistakes = (feedback?.mistakes?.length || 0) === 0;
   const isTooShort = feedback?.status === "too_short";
-  const scoreColor = isTooShort
-    ? "text-amber-700 bg-amber-100"
-    : getScoreColor(feedback.overallScore);
-  const scoreDisplay = isTooShort ? "未採点" : `${feedback.overallScore}点`;
+  const scoreColor = scoreLabelClass(feedback);
+  const scoreDisplay = scoreLabel(feedback);
   const summaryText = isTooShort
     ? "15語未満のため採点できませんでした。"
     : hasNoMistakes

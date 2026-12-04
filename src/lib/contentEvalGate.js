@@ -1,4 +1,3 @@
-import { TEST_MODE } from "../config/testMode.js";
 import { countEffectiveWords, countSentences } from "./wordCount.js";
 
 export const CONTENT_EVAL_MIN_WORDS = 25;
@@ -17,24 +16,23 @@ function topicValue(topicText) {
   return typeof topicText === "string" ? topicText.trim() : "";
 }
 
-function isTooShortSubmission({ status, mode, wordCount }) {
-  if (status === "too_short") return true;
-  if (status === "ok" || status === "error") return false;
-  return mode === "test" && wordCount < TEST_MODE.minWords;
+function isTooShortSubmission(status) {
+  return status === "too_short";
 }
 
 /**
  * Content feedback is available only for a non-empty topic, at least 25
- * effective words, and at least 3 sentences. too_short test submissions
- * are never available, even if the counts would otherwise pass.
+ * effective words, and at least 3 sentences. A legacy row saved as
+ * too_short stays closed. A newer short test answer is status "ok", so it
+ * uses the 25-word and 3-sentence rule like any other check.
  */
-export function contentEvalGate({ text = "", topicText = null, status = null, mode = null } = {}) {
+export function contentEvalGate({ text = "", topicText = null, status = null } = {}) {
   const source = typeof text === "string" ? text : "";
   const wordCount = countEffectiveWords(source);
   const sentenceCount = countSentences(source);
   const topic = topicValue(topicText);
 
-  if (isTooShortSubmission({ status, mode, wordCount })) {
+  if (isTooShortSubmission(status)) {
     return {
       available: false,
       reason: CONTENT_EVAL_MESSAGES.tooShort,

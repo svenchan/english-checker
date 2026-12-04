@@ -16,7 +16,7 @@ The statements also leave `feedback` unread. That JSON holds the topic and the w
 
 The queries still count those rows as checks. A NULL `used_fallback` is counted as `fallback_flag_missing`, not as a fallback. `sum` and `percentile_cont` skip NULL token counts and NULL durations. The duration and token queries report how many rows those aggregates skipped.
 
-A row saved after the migration can still have NULL `model`, `prompt_tokens`, and `completion_tokens` when no model returned usage. `too_short` and `error` are the usual cases. Those rows do have `duration_ms` and a true or false `used_fallback`.
+A row saved after the migration can still have NULL `model`, `prompt_tokens`, and `completion_tokens` when no model returned usage. Older `too_short` rows and `error` rows are the usual cases. A test answer of 1–14 effective words now has a model and token counts, because it calls Groq. Those rows do have `duration_ms` and a true or false `used_fallback`.
 
 ## How to run them in Neon
 
@@ -44,7 +44,9 @@ select current_database() as database_name, current_user as role_name;
 
 A check's day is `created_at` converted to `Asia/Tokyo`. Japan has no daylight saving, so that zone is UTC+9. A check at 00:30 in Japan belongs to that Japan date, which is still the previous date in UTC. The app reserves the daily cap with the same calendar day.
 
-`daily_check_counts` has one row per Asia/Tokyo day. `count` is how many Groq calls were reserved, including calls that failed. Grammar checks and content-evaluation calls share that count, and the daily cap is that total. `content_eval_count` is the subset of `count` that were content evaluations. A content evaluation does not insert a new `checks` row. The digest compares `count - content_eval_count` with the saved checks. Test writing under 15 words (`too_short`), validation failures, and the per-browser rate limit do not take a slot. The reserved count and the number of `checks` rows for the same day can differ.
+`daily_check_counts` has one row per Asia/Tokyo day. `count` is how many Groq calls were reserved, including calls that failed. Grammar checks and content-evaluation calls share that count, and the daily cap is that total. `content_eval_count` is the subset of `count` that were content evaluations. A content evaluation does not insert a new `checks` row. The digest compares `count - content_eval_count` with the saved checks. Older test rows with status `too_short` did not take a slot. A test answer of 1–14 effective words is now status `ok`: it calls Groq and takes a slot. A test answer with no effective words, validation failures, and the per-browser rate limit do not take a slot. The reserved count and the number of `checks` rows for the same day can differ.
+
+Those short test answers store `feedback.unscored` true and `feedback.overallScore` null. Status stays `ok`. These queries do not read `feedback`. A query that averages `(feedback->>'overallScore')::numeric` already skips nulls in `avg` and `sum`. Do not `coalesce` that null to 0, or an unscored answer counts as a zero. Older `too_short` rows are unchanged and are not rewritten.
 
 The cap is the environment variable `DAILY_CHECK_CAP`. It is not a column. An unset or invalid value uses 2000. The last query uses 2000. Change that number when the deployment uses another cap.
 

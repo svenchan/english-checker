@@ -4,9 +4,44 @@ import { MISTAKE_TYPE_LABELS, MISTAKE_TYPE_COLORS, SCORE_COLORS } from "./consta
 import { ON_TOPIC_LABELS } from "./contentEvaluation.js";
 
 export function getScoreColor(score = 0) {
+  if (typeof score !== "number" || !Number.isFinite(score)) return SCORE_COLORS.low;
   if (score >= 80) return SCORE_COLORS.high;
   if (score >= 60) return SCORE_COLORS.medium;
   return SCORE_COLORS.low;
+}
+
+export const LEGACY_TOO_SHORT_SCORE_LABEL = "未採点";
+export const UNSCORED_SCORE_LABEL = "短すぎるため採点なし";
+
+/** Older rows saved before short test answers were checked. */
+export function isLegacyTooShort(feedback) {
+  return feedback?.status === "too_short";
+}
+
+/**
+ * A test answer under 15 effective words. status stays "ok", overallScore
+ * is null, and unscored is true. A missing score on an error row is not this.
+ */
+export function isUnscoredFeedback(feedback) {
+  if (!feedback || isLegacyTooShort(feedback)) return false;
+  return feedback.unscored === true && feedback.status === "ok";
+}
+
+export function scoreLabel(feedback) {
+  if (!feedback) return "";
+  if (isLegacyTooShort(feedback)) return LEGACY_TOO_SHORT_SCORE_LABEL;
+  if (isUnscoredFeedback(feedback)) return UNSCORED_SCORE_LABEL;
+  if (typeof feedback.overallScore === "number") return `${feedback.overallScore}点`;
+  return "";
+}
+
+export function scoreLabelClass(feedback) {
+  if (!feedback) return "";
+  if (isLegacyTooShort(feedback) || isUnscoredFeedback(feedback)) {
+    return "text-amber-700 bg-amber-100";
+  }
+  if (typeof feedback.overallScore === "number") return getScoreColor(feedback.overallScore);
+  return "";
 }
 
 export function getMistakeTypeLabel(type) {
@@ -22,7 +57,9 @@ export function buildCopyText(text = "", feedback) {
   let copyText = `【英文】\n${text}\n\n`;
 
   if (feedback) {
-    if (typeof feedback.overallScore === "number") {
+    if (isUnscoredFeedback(feedback)) {
+      copyText += `【スコア】\n${UNSCORED_SCORE_LABEL}\n\n`;
+    } else if (typeof feedback.overallScore === "number") {
       copyText += `【スコア】\n${feedback.overallScore}点\n\n`;
     }
 
