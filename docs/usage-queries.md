@@ -18,6 +18,8 @@ The queries still count those rows as checks. A NULL `used_fallback` is counted 
 
 A row saved after the migration can still have NULL `model`, `prompt_tokens`, and `completion_tokens` when no model returned usage. Older `too_short` rows and `error` rows are the usual cases. A test answer of 1–14 effective words now has a model and token counts, because it calls Groq. Those rows do have `duration_ms` and a true or false `used_fallback`.
 
+Content evaluations (the 内容 tab) are recorded on the same row, not a new row. `supabase/migrations/20261211_content_eval_metrics.sql` added `content_duration_ms`, `content_model`, `content_used_fallback`, `content_prompt_tokens`, and `content_completion_tokens`, also nullable with no default. A successful content evaluation fills all five. A content evaluation that failed, or returned an unusable shape, fills `content_duration_ms` and `content_used_fallback` only, with the model and token columns NULL. Rows evaluated before that migration stay NULL in all five.
+
 ## How to run them in Neon
 
 Use the Preview branch, or a read-only role. The SQL Editor's usual role can change data. These statements only read, and the Preview branch keeps them off the class database.
@@ -44,7 +46,7 @@ select current_database() as database_name, current_user as role_name;
 
 A check's day is `created_at` converted to `Asia/Tokyo`. Japan has no daylight saving, so that zone is UTC+9. A check at 00:30 in Japan belongs to that Japan date, which is still the previous date in UTC. The app reserves the daily cap with the same calendar day.
 
-`daily_check_counts` has one row per Asia/Tokyo day. `count` is how many Groq calls were reserved, including calls that failed. Grammar checks and content-evaluation calls share that count, and the daily cap is that total. `content_eval_count` is the subset of `count` that were content evaluations. A content evaluation does not insert a new `checks` row. The digest compares `count - content_eval_count` with the saved checks. Older test rows with status `too_short` did not take a slot. A test answer of 1–14 effective words is now status `ok`: it calls Groq and takes a slot. A test answer with no effective words, validation failures, and the per-browser rate limit do not take a slot. The reserved count and the number of `checks` rows for the same day can differ.
+`daily_check_counts` has one row per Asia/Tokyo day. `count` is how many Groq calls were reserved, including calls that failed. Grammar checks and content-evaluation calls share that count, and the daily cap is that total. `content_eval_count` is the subset of `count` that were content evaluations. A content evaluation does not insert a new `checks` row; it stores its own metrics in the `content_*` columns on the same row. The digest compares `count - content_eval_count` with the saved checks. Older test rows with status `too_short` did not take a slot. A test answer of 1–14 effective words is now status `ok`: it calls Groq and takes a slot. A test answer with no effective words, validation failures, and the per-browser rate limit do not take a slot. The reserved count and the number of `checks` rows for the same day can differ.
 
 Those short test answers store `feedback.unscored` true and `feedback.overallScore` null. Status stays `ok`. These queries do not read `feedback`. A query that averages `(feedback->>'overallScore')::numeric` already skips nulls in `avg` and `sum`. Do not `coalesce` that null to 0, or an unscored answer counts as a zero. Older `too_short` rows are unchanged and are not rewritten.
 
@@ -129,7 +131,7 @@ order by day_jst desc nulls last;
 
 ## Token totals and estimated cost
 
-`prompt_tokens` is input. `completion_tokens` is output. `sum` skips NULL, so a missing count adds nothing. `checks_without_token_counts` is rows where both counts are NULL. Unrecorded usage is absent from the estimate.
+`prompt_tokens` is grammar-check input and `completion_tokens` is grammar-check output. `content_prompt_tokens` and `content_completion_tokens` are the same pair for content evaluations, stored on the same row. `sum` skips NULL, so a missing count adds nothing. `checks_without_token_counts` is rows where both grammar counts are NULL. Unrecorded usage is absent from the estimate.
 
 `estimated_cost_usd` is an estimate. It prices every stored token at the `openai/gpt-oss-20b` list rates: **$0.075 per 1,000,000 input tokens** and **$0.30 per 1,000,000 output tokens**. Tokens from any other model, including the fallback `openai/gpt-oss-120b`, are priced at those same rates in this estimate. This is not a Groq invoice. `cost_basis` repeats that label on every result row.
 
@@ -146,10 +148,14 @@ select
   ) as checks_without_token_counts,
   coalesce(sum(prompt_tokens), 0) as prompt_tokens,
   coalesce(sum(completion_tokens), 0) as completion_tokens,
+  coalesce(sum(content_prompt_tokens), 0) as content_prompt_tokens,
+  coalesce(sum(content_completion_tokens), 0) as content_completion_tokens,
   round(
     (
       coalesce(sum(prompt_tokens), 0)::numeric * 0.075
       + coalesce(sum(completion_tokens), 0)::numeric * 0.30
+      + coalesce(sum(content_prompt_tokens), 0)::numeric * 0.075
+      + coalesce(sum(content_completion_tokens), 0)::numeric * 0.30
     ) / 1000000,
     6
   ) as estimated_cost_usd,
@@ -159,7 +165,7 @@ group by rollup ((created_at at time zone 'Asia/Tokyo')::date)
 order by day_jst desc nulls last;
 ```
 
-The same totals split by the model id that was stored. A NULL model means no model answered, or the row was saved before the metrics columns existed.
+The same totals split by the model id that was stored. A NULL model means no model answered, or the row was saved before the metrics columns existed. This query reports grammar checks only; content evaluations use the `content_model` and `content_*_tokens` columns below.
 
 ```sql
 -- Read-only. Does not select student_text or topic_text.
@@ -174,6 +180,21 @@ select
 from public.checks
 group by model
 order by prompt_tokens desc, model nulls last;
+```
+
+Content evaluations store their model and token counts in separate columns, so the same breakdown for the 内容 tab is:
+
+```sql
+-- Read-only. Does not select student_text or topic_text.
+select
+  content_model as model,
+  count(*) filter (where content_model is not null) as content_evaluations,
+  coalesce(sum(content_prompt_tokens), 0) as content_prompt_tokens,
+  coalesce(sum(content_completion_tokens), 0) as content_completion_tokens
+from public.checks
+where content_model is not null
+group by content_model
+order by content_prompt_tokens desc, content_model nulls last;
 ```
 
 ## Today's count against the cap

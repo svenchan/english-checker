@@ -153,7 +153,7 @@ function createCheckDb(initialRows = []) {
     }
     if (text.includes("update")) {
       if (updateError) throw updateError;
-      return [{ id: values[1] }];
+      return [{ id: "updated-row" }];
     }
     return [];
   };
@@ -510,7 +510,7 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
     assert.equal(JSON.stringify(body).includes("uniquecats"), false);
   });
 
-  test("a successful save merges contentEvaluation only for the matching check", async () => {
+  test("a successful save merges contentEvaluation and records content metrics", async () => {
     const db = createCheckDb([readyRow()]);
     setContentEvalSql(db.sql);
     const response = await POST(contentRequest({
@@ -528,11 +528,48 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
     assert.equal(patch.type, 3802);
     assert.equal(patch.value.contentEvaluation.mark, 5);
     assert.equal(patch.value.contentEvaluation.areaBands.topic, "7-8");
-    assert.equal(update.values[1], CHECK_ID);
-    assert.equal(update.values[2], LONG_TEXT);
-    assert.equal(update.values[3], TOPIC);
+    assert.equal(Number.isInteger(update.values[1]), true);
+    assert.equal(update.values[1] >= 0, true);
+    assert.equal(update.values[2], GROQ_SETTINGS.model);
+    assert.equal(update.values[3], false);
+    assert.equal(update.values[4], 20);
+    assert.equal(update.values[5], 30);
+    assert.equal(update.values[6], CHECK_ID);
+    assert.equal(update.values[7], LONG_TEXT);
+    assert.equal(update.values[8], TOPIC);
+    assert.equal(update.text.includes("content_duration_ms"), true);
+    assert.equal(update.text.includes("content_model"), true);
+    assert.equal(update.text.includes("content_used_fallback"), true);
+    assert.equal(update.text.includes("content_prompt_tokens"), true);
+    assert.equal(update.text.includes("content_completion_tokens"), true);
     assert.equal(update.text.includes("is not distinct from"), true);
     assert.equal(update.text.includes("jsonb_typeof(feedback) = 'object'"), true);
     assert.equal(update.text.includes("status = 'ok'"), true);
+  });
+
+  test("a failed content evaluation records duration and fallback on the matching check", async () => {
+    const db = createCheckDb([readyRow()]);
+    setContentEvalSql(db.sql);
+    installFetch(() => jsonResponse(500, { error: { message: "upstream down" } }));
+    const response = await POST(contentRequest({
+      text: LONG_TEXT,
+      topicText: TOPIC,
+      submissionId: CHECK_ID
+    }));
+    assert.equal(response.status, HTTP_STATUS.SERVER_ERROR);
+    const update = db.calls.find((call) => call.text.includes("update"));
+    assert.ok(update, "expected an update");
+    assert.equal(update.text.includes("feedback = feedback ||"), false);
+    assert.equal(Number.isInteger(update.values[0]), true);
+    assert.equal(update.values[0] >= 0, true);
+    assert.equal(update.values[1], null);
+    assert.equal(update.values[2], true);
+    assert.equal(update.values[3], null);
+    assert.equal(update.values[4], null);
+    assert.equal(update.values[5], CHECK_ID);
+    assert.equal(update.values[6], LONG_TEXT);
+    assert.equal(update.values[7], TOPIC);
+    assert.equal(update.text.includes("content_duration_ms"), true);
+    assert.equal(update.text.includes("content_used_fallback"), true);
   });
 });
