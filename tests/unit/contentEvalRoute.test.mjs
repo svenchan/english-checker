@@ -10,7 +10,7 @@ import {
 } from "../../src/lib/contentEvalSessionLimit.js";
 import { GROQ_SETTINGS } from "../../src/config/prompts.js";
 import { FALLBACK_GROQ_MODEL, GROQ_SPEND_LIMIT_LOG } from "../../src/app/api/check/groqFeedback.js";
-import { countEffectiveWords, countSentences } from "../../src/lib/wordCount.js";
+import { countEffectiveWords } from "../../src/lib/wordCount.js";
 
 register(new URL("../resolve-hook.mjs", import.meta.url), import.meta.url);
 
@@ -236,11 +236,6 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
     const underWords = await POST(contentRequest({ text: shortWords, topicText: TOPIC }));
     assert.equal(underWords.status, HTTP_STATUS.BAD_REQUEST);
     assert.deepEqual(await underWords.json(), { error: CONTENT_EVAL_MESSAGES.needTopicAndLength });
-
-    const twoSentences = writing({ words: 25, sentences: 2 });
-    assert.equal(countSentences(twoSentences), 2);
-    const underSentences = await POST(contentRequest({ text: twoSentences, topicText: TOPIC }));
-    assert.deepEqual(await underSentences.json(), { error: CONTENT_EVAL_MESSAGES.needTopicAndLength });
 
     const shortTest = await POST(contentRequest({
       text: writing({ words: 10, sentences: 3 }),

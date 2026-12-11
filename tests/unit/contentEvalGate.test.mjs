@@ -34,14 +34,18 @@ test("24 effective words stay closed and 25 words with 3 sentences open", () => 
   assert.equal(above.reason, "");
 });
 
-test("2 sentences stay closed and 3 sentences open at 25 words", () => {
+test("sentence count does not affect the gate at 25 words", () => {
+  const one = writing({ words: 25, sentences: 1 });
   const two = writing({ words: 25, sentences: 2 });
   const three = writing({ words: 25, sentences: 3 });
+  assert.equal(countSentences(one), 1);
   assert.equal(countSentences(two), 2);
+  assert.equal(countEffectiveWords(one), 25);
   assert.equal(countEffectiveWords(two), 25);
   assert.equal(countSentences(three), 3);
 
-  assert.equal(contentEvalGate({ text: two, topicText: TOPIC }).available, false);
+  assert.equal(contentEvalGate({ text: one, topicText: TOPIC }).available, true);
+  assert.equal(contentEvalGate({ text: two, topicText: TOPIC }).available, true);
   assert.equal(contentEvalGate({ text: three, topicText: TOPIC }).available, true);
 });
 

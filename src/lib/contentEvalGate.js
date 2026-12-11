@@ -1,13 +1,12 @@
-import { countEffectiveWords, countSentences } from "./wordCount.js";
+import { countEffectiveWords } from "./wordCount.js";
 
 export const CONTENT_EVAL_MIN_WORDS = 25;
-export const CONTENT_EVAL_MIN_SENTENCES = 3;
 
 export const CONTENT_EVAL_MESSAGES = Object.freeze({
   tooShort: "15語未満の提出には、内容のフィードバックはありません。",
-  needTopicAndLength: "内容のフィードバックは、テーマがあり、25語以上・3文以上のときに使えます。",
-  needCheck: "チェックしたあと、テーマがあり、25語以上・3文以上で使えます。",
-  needSubmit: "提出したあと、テーマがあり、25語以上・3文以上で使えます。",
+  needTopicAndLength: "内容のフィードバックは、テーマがあり、25語以上のときに使えます。",
+  needCheck: "チェックしたあと、テーマがあり、25語以上で使えます。",
+  needSubmit: "提出したあと、テーマがあり、25語以上で使えます。",
   unavailable: "この提出には内容のフィードバックがありません。",
   mismatch: "このチェックの内容は確認できませんでした。"
 });
@@ -21,40 +20,36 @@ function isTooShortSubmission(status) {
 }
 
 /**
- * Content feedback is available only for a non-empty topic, at least 25
- * effective words, and at least 3 sentences. A legacy row saved as
- * too_short stays closed. A newer short test answer is status "ok", so it
- * uses the 25-word and 3-sentence rule like any other check.
+ * Content feedback is available only for a non-empty topic and at least 25
+ * effective words. A legacy row saved as too_short stays closed. A newer
+ * short test answer is status "ok", so it uses the 25-word rule like any
+ * other check.
  */
 export function contentEvalGate({ text = "", topicText = null, status = null } = {}) {
   const source = typeof text === "string" ? text : "";
   const wordCount = countEffectiveWords(source);
-  const sentenceCount = countSentences(source);
   const topic = topicValue(topicText);
 
   if (isTooShortSubmission(status)) {
     return {
       available: false,
       reason: CONTENT_EVAL_MESSAGES.tooShort,
-      wordCount,
-      sentenceCount
+      wordCount
     };
   }
 
-  if (!topic || wordCount < CONTENT_EVAL_MIN_WORDS || sentenceCount < CONTENT_EVAL_MIN_SENTENCES) {
+  if (!topic || wordCount < CONTENT_EVAL_MIN_WORDS) {
     return {
       available: false,
       reason: CONTENT_EVAL_MESSAGES.needTopicAndLength,
-      wordCount,
-      sentenceCount
+      wordCount
     };
   }
 
   return {
     available: true,
     reason: "",
-    wordCount,
-    sentenceCount
+    wordCount
   };
 }
 
