@@ -4,9 +4,12 @@ import assert from "node:assert/strict";
 import postgres from "postgres";
 import {
   feedbackObject,
+  isMissingContentMetricColumnError,
   mergeContentEvaluation,
   readCheckForContentEval,
+  recordContentEvaluationMetrics,
   resetContentEvalSql,
+  saveContentEvaluation,
   setContentEvalSql
 } from "../../src/lib/contentEvaluationStore.js";
 
@@ -166,6 +169,146 @@ test("readCheckForContentEval turns array or string feedback into an empty objec
   assert.equal(loaded.error, false);
   assert.deepEqual(loaded.row.feedback, {});
   assert.equal(loaded.row.feedback.contentEvaluation, undefined);
+});
+
+test("isMissingContentMetricColumnError matches only content metric columns", () => {
+  assert.equal(isMissingContentMetricColumnError(null), false);
+  assert.equal(isMissingContentMetricColumnError({ code: "42P01" }), false);
+
+  const contentColumn = new Error('column "content_duration_ms" does not exist');
+  contentColumn.code = "42703";
+  contentColumn.column = "content_duration_ms";
+  assert.equal(isMissingContentMetricColumnError(contentColumn), true);
+
+  const grammarColumn = new Error('column "duration_ms" does not exist');
+  grammarColumn.code = "42703";
+  grammarColumn.column = "duration_ms";
+  assert.equal(isMissingContentMetricColumnError(grammarColumn), false);
+
+  const messageOnly = new Error('column "content_prompt_tokens" does not exist');
+  messageOnly.code = "42703";
+  assert.equal(isMissingContentMetricColumnError(messageOnly), true);
+});
+
+test("saveContentEvaluation merges feedback and records content metrics", async () => {
+  const calls = [];
+  const sql = async (strings, ...values) => {
+    const text = strings.join(" ");
+    calls.push({ text, values: [...values] });
+    if (text.includes("update")) return [{ id: ID }];
+    return [];
+  };
+  sql.json = (value) => ({ type: 3802, value });
+  setContentEvalSql(sql);
+
+  const metrics = {
+    durationMs: 1234,
+    model: "openai/gpt-oss-20b",
+    usedFallback: false,
+    promptTokens: 20,
+    completionTokens: 30
+  };
+  const saved = await saveContentEvaluation(ID, TEXT, TOPIC, EVALUATION, metrics);
+  assert.equal(saved, true);
+  const update = calls.find((call) => call.text.includes("update"));
+  assert.ok(update);
+  assert.equal(update.values[0].type, 3802);
+  assert.equal(update.values[0].value.contentEvaluation.mark, 5);
+  assert.equal(update.values[1], 1234);
+  assert.equal(update.values[2], "openai/gpt-oss-20b");
+  assert.equal(update.values[3], false);
+  assert.equal(update.values[4], 20);
+  assert.equal(update.values[5], 30);
+  assert.equal(update.values[6], ID);
+  assert.equal(update.values[7], TEXT);
+  assert.equal(update.values[8], TOPIC);
+  assert.equal(update.text.includes("content_duration_ms"), true);
+  assert.equal(update.text.includes("jsonb_typeof(feedback) = 'object'"), true);
+});
+
+test("saveContentEvaluation falls back to the feedback-only merge when columns are missing", async () => {
+  const calls = [];
+  const missing = new Error('column "content_duration_ms" does not exist');
+  missing.code = "42703";
+  missing.column = "content_duration_ms";
+  let updateCount = 0;
+  const sql = async (strings, ...values) => {
+    const text = strings.join(" ");
+    calls.push({ text, values: [...values] });
+    if (text.includes("update")) {
+      updateCount += 1;
+      if (updateCount === 1) throw missing;
+      return [{ id: ID }];
+    }
+    return [];
+  };
+  sql.json = (value) => ({ type: 3802, value });
+  setContentEvalSql(sql);
+
+  const saved = await saveContentEvaluation(ID, TEXT, TOPIC, EVALUATION, {
+    durationMs: 10,
+    model: null,
+    usedFallback: false,
+    promptTokens: null,
+    completionTokens: null
+  });
+  assert.equal(saved, true);
+  const updates = calls.filter((call) => call.text.includes("update"));
+  assert.equal(updates.length, 2);
+  assert.equal(updates[1].text.includes("content_duration_ms"), false);
+  assert.equal(updates[1].text.includes("feedback = feedback ||"), true);
+});
+
+test("recordContentEvaluationMetrics writes metrics without touching feedback", async () => {
+  const calls = [];
+  const sql = async (strings, ...values) => {
+    const text = strings.join(" ");
+    calls.push({ text, values: [...values] });
+    if (text.includes("update")) return [{ id: ID }];
+    return [];
+  };
+  sql.json = (value) => ({ type: 3802, value });
+  setContentEvalSql(sql);
+
+  const saved = await recordContentEvaluationMetrics(ID, TEXT, TOPIC, {
+    durationMs: 42,
+    model: null,
+    usedFallback: true,
+    promptTokens: null,
+    completionTokens: null
+  });
+  assert.equal(saved, true);
+  const update = calls.find((call) => call.text.includes("update"));
+  assert.ok(update);
+  assert.equal(update.text.includes("feedback = feedback ||"), false);
+  assert.equal(update.values[0], 42);
+  assert.equal(update.values[1], null);
+  assert.equal(update.values[2], true);
+  assert.equal(update.values[3], null);
+  assert.equal(update.values[4], null);
+  assert.equal(update.values[5], ID);
+  assert.equal(update.values[6], TEXT);
+  assert.equal(update.values[7], TOPIC);
+});
+
+test("recordContentEvaluationMetrics skips silently when content columns are missing", async () => {
+  const missing = new Error('column "content_used_fallback" does not exist');
+  missing.code = "42703";
+  missing.column = "content_used_fallback";
+  const sql = async () => {
+    throw missing;
+  };
+  sql.json = (value) => ({ type: 3802, value });
+  setContentEvalSql(sql);
+
+  const saved = await recordContentEvaluationMetrics(ID, TEXT, TOPIC, {
+    durationMs: 1,
+    model: null,
+    usedFallback: true,
+    promptTokens: null,
+    completionTokens: null
+  });
+  assert.equal(saved, false);
 });
 
 const testDatabaseUrl = typeof process.env.TEST_DATABASE_URL === "string"

@@ -49,6 +49,26 @@ test("check metrics columns are added without rewriting existing rows", () => {
   assert.equal(sqlDropsTable(sql, "checks"), false);
 });
 
+test("content eval metrics columns are added without rewriting existing rows", () => {
+  const rel = "supabase/migrations/20261211_content_eval_metrics.sql";
+  assert.equal(SCHEMA_MIGRATIONS.includes(rel), true);
+  const sql = readFileSync(resolve(root, rel), "utf8");
+  const lowered = sql.toLowerCase();
+  for (const column of [
+    "content_duration_ms",
+    "content_model",
+    "content_used_fallback",
+    "content_prompt_tokens",
+    "content_completion_tokens"
+  ]) {
+    assert.match(lowered, new RegExp(`add column if not exists ${column}\\b`));
+  }
+  assert.equal(lowered.includes("not null"), false);
+  assert.equal(/\bdefault\b/.test(lowered), false);
+  assert.equal(/\bupdate\b/.test(lowered), false);
+  assert.equal(sqlDropsTable(sql, "checks"), false);
+});
+
 test("daily check counts are created only when the table is missing", () => {
   const rel = "supabase/migrations/20261130_daily_check_counts.sql";
   assert.equal(SCHEMA_MIGRATIONS.includes(rel), true);
@@ -105,7 +125,6 @@ test("content_eval_count is an additive column on daily_check_counts", () => {
 test("guest daily check counts are created only when the table is missing", () => {
   const rel = "supabase/migrations/20261204_guest_daily_check_counts.sql";
   const previous = "supabase/migrations/20261203_content_eval_count.sql";
-  assert.equal(SCHEMA_MIGRATIONS.at(-1), rel);
   assert.ok(SCHEMA_MIGRATIONS.indexOf(rel) > SCHEMA_MIGRATIONS.indexOf(previous));
   const sql = readFileSync(resolve(root, rel), "utf8");
   const lowered = sql.toLowerCase();

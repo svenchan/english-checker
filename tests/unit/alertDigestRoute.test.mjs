@@ -139,7 +139,7 @@ describe("GET /api/alerts/digest", { concurrency: 1 }, () => {
     const afterBody = await after.json();
     assert.equal(afterBody.day, "2026-11-30");
     assert.equal(afterBody.reason, "healthy");
-    assert.equal(db.calls[2].values[0], "2026-11-30");
+    assert.equal(db.calls[3].values[0], "2026-11-30");
 
     const chosen = await GET(
       request("http://localhost/api/alerts/digest?day=2026-01-15", `Bearer ${CRON}`)
@@ -147,7 +147,7 @@ describe("GET /api/alerts/digest", { concurrency: 1 }, () => {
     const chosenBody = await chosen.json();
     assert.equal(chosenBody.day, "2026-01-15");
     assert.equal(chosenBody.reason, "healthy");
-    assert.equal(db.calls[4].values[0], "2026-01-15");
+    assert.equal(db.calls[6].values[0], "2026-01-15");
     assertNoSecrets(beforeBody);
     assertNoSecrets(afterBody);
     assertNoSecrets(chosenBody);
@@ -159,7 +159,7 @@ describe("GET /api/alerts/digest", { concurrency: 1 }, () => {
     assert.equal(invalid.status, HTTP_STATUS.BAD_REQUEST);
     assert.deepEqual(invalidBody, { posted: false, reason: "invalid_day" });
     assertNoSecrets(invalidBody);
-    assert.equal(db.calls.length, 6);
+    assert.equal(db.calls.length, 9);
   });
 
   test("force posts when healthy, a duplicate does not, and GitHub failure does not throw", async () => {
