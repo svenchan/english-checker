@@ -14,11 +14,19 @@ const ID = "11111111-1111-4111-8111-111111111111";
 const TEXT = "I like uniquecats.";
 const TOPIC = "pets";
 const EVALUATION = {
-  onTopic: "yes",
-  onTopicSummary: "テーマに合っています。",
-  vaguePoints: [],
-  missingPoints: [],
-  suggestions: "場所を書きましょう。"
+  mark: 5,
+  areaBands: {
+    topic: "7-8",
+    newInformation: "5-6",
+    structure: "5-6",
+    connections: "3-4"
+  },
+  weakArea: "connections",
+  good: {
+    quote: "I play badminton every day.",
+    comment: "毎日していることが伝わるね。"
+  },
+  improvements: []
 };
 
 afterEach(() => {
@@ -70,7 +78,7 @@ test("a string patch concatenates to an array, and a sql.json patch stays an obj
   assert.equal(merged.kind, "object");
   assert.equal(Array.isArray(merged.value), false);
   assert.equal(merged.value.overallScore, 90);
-  assert.equal(merged.value.contentEvaluation.onTopic, "yes");
+  assert.equal(merged.value.contentEvaluation.mark, 5);
 });
 
 function createStore(row) {
@@ -191,14 +199,14 @@ test("real Postgres stores contentEvaluation as a jsonb object", {
         select
           jsonb_typeof(feedback) as kind,
           jsonb_typeof(feedback->'contentEvaluation') as eval_kind,
-          feedback->'contentEvaluation'->>'onTopic' as on_topic,
+          feedback->'contentEvaluation'->>'mark' as mark,
           feedback->>'overallScore' as score
         from checks
         where id = ${id}::uuid
       `;
       assert.equal(row.kind, "object");
       assert.equal(row.eval_kind, "object");
-      assert.equal(row.on_topic, "yes");
+      assert.equal(row.mark, "5");
       assert.equal(row.score, "90");
       throw new Error("rollback");
     });

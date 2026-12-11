@@ -73,11 +73,26 @@ function contentRequest(body, sessionId = "guest-a") {
 
 function modelPayload(extra = {}) {
   return {
-    onTopic: "yes",
-    onTopicSummary: "テーマに合っています。",
-    vaguePoints: [{ note: "いつかがあいまいです。" }, { note: "" }],
-    missingPoints: [{ note: "理由がありません。" }],
-    suggestions: "理由を書きましょう。",
+    area_bands: {
+      topic: "7-8",
+      new_information: "7-8",
+      structure: "7-8",
+      connections: "3-4"
+    },
+    weak_area: "connections",
+    mark: 5,
+    good: {
+      quote: "My favorite animal is the dog.",
+      comment: "最初に一番言いたいことを書いているので、何の話かすぐに分かるよ。"
+    },
+    improvements: [{
+      check: "connections",
+      quote: "I like dogs. I cannot have one.",
+      comment: "反対のことを言うときは but でつなぐと分かりやすいよ。",
+      question: null,
+      before: "I like dogs. I cannot have one.",
+      after: "I like dogs, but I cannot have one."
+    }],
     secret: "SECRET_MODEL",
     ...extra
   };
@@ -253,8 +268,16 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
 
     assert.equal(response.status, HTTP_STATUS.OK);
     assert.deepEqual(Object.keys(body), ["contentEvaluation"]);
-    assert.equal(body.contentEvaluation.onTopic, "yes");
-    assert.deepEqual(body.contentEvaluation.vaguePoints, [{ note: "いつかがあいまいです。" }]);
+    assert.equal(body.contentEvaluation.mark, 5);
+    assert.deepEqual(body.contentEvaluation.areaBands, {
+      topic: "7-8",
+      newInformation: "7-8",
+      structure: "7-8",
+      connections: "3-4"
+    });
+    assert.equal(body.contentEvaluation.weakArea, "connections");
+    assert.equal(body.contentEvaluation.improvements.length, 1);
+    assert.equal(body.contentEvaluation.improvements[0].check, "connections");
     assert.equal(Object.hasOwn(body.contentEvaluation, "secret"), false);
     assert.equal(JSON.stringify(body).includes(TOPIC), false);
     assert.equal(JSON.stringify(body).includes("uniquecats"), false);
@@ -266,11 +289,28 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
     assert.deepEqual(request.response_format, { type: "json_object" });
     assert.equal(request.messages[0].content.includes("prepChecklist"), false);
     assert.equal(request.messages[0].content.includes("topicFeedback"), false);
-    assert.equal(request.messages[0].content.includes("easy Japanese"), true);
+    assert.equal(request.messages[0].content.includes("simple Japanese"), true);
     assert.ok(request.messages[1].content.includes(`<topic>\n${TOPIC}\n</topic>`));
     assert.ok(request.messages[1].content.includes("<student_text>"));
     assert.ok(request.messages[1].content.includes("uniquecats"));
     assert.equal(request.messages[1].content.includes("prepChecklist"), false);
+  });
+
+  test("an old-shape model response is rejected instead of stored", async () => {
+    installFetch(() => groqOk({
+      onTopic: "yes",
+      onTopicSummary: "古い形の応答です。",
+      vaguePoints: [],
+      missingPoints: [],
+      suggestions: ""
+    }));
+
+    const response = await POST(contentRequest({ text: LONG_TEXT, topicText: TOPIC }));
+    const body = await response.json();
+
+    assert.equal(response.status, HTTP_STATUS.SERVER_ERROR);
+    assert.deepEqual(body, { error: ERRORS.SERVER_ERROR });
+    assert.equal(fetchCalls.length, 1);
   });
 
   test("a second call without a check id is rate limited and does not call Groq again", async () => {
@@ -308,11 +348,26 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
 
   test("a stored contentEvaluation is returned without Groq or a daily-cap reservation", async () => {
     const stored = {
-      onTopic: "partially",
-      onTopicSummary: "一部だけ合っています。",
-      vaguePoints: [{ note: "場所があいまいです。" }],
-      missingPoints: [],
-      suggestions: "場所を書きましょう。"
+      areaBands: {
+        topic: "5-6",
+        newInformation: "7-8",
+        structure: "5-6",
+        connections: "3-4"
+      },
+      weakArea: "connections",
+      mark: 5,
+      good: {
+        quote: "I play badminton every day.",
+        comment: "毎日していることが伝わるね。"
+      },
+      improvements: [{
+        check: "connections",
+        quote: "I like badminton. I am not good at it.",
+        comment: "but でつなぐと分かりやすいよ。",
+        question: "",
+        before: "I like badminton. I am not good at it.",
+        after: "I like badminton, but I am not good at it."
+      }]
     };
     const db = createCheckDb([
       readyRow({ feedback: { contentEvaluation: stored, topicFeedback: { onTopicSummary: "old" } } })
@@ -331,8 +386,9 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
     }));
     const body = await response.json();
     assert.equal(response.status, HTTP_STATUS.OK);
-    assert.equal(body.contentEvaluation.onTopic, "partially");
-    assert.deepEqual(body.contentEvaluation.vaguePoints, [{ note: "場所があいまいです。" }]);
+    assert.equal(body.contentEvaluation.mark, 5);
+    assert.deepEqual(body.contentEvaluation.areaBands, stored.areaBands);
+    assert.equal(body.contentEvaluation.weakArea, "connections");
     assert.equal(fetchCalls.length, 0);
     assert.equal(daily.calls, 0);
     assert.equal(db.calls.some((call) => call.text.includes("update")), false);
@@ -341,7 +397,7 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
   test("array feedback is not a cache hit and does not throw", async () => {
     const db = createCheckDb([
       readyRow({
-        feedback: [{ mistakes: [], overallScore: 80 }, "{\"contentEvaluation\":{\"onTopic\":\"yes\"}}"]
+        feedback: [{ mistakes: [], overallScore: 80 }, "{\"contentEvaluation\":{\"mark\":5,\"areaBands\":{\"topic\":\"7-8\"}}}"]
       })
     ]);
     setContentEvalSql(db.sql);
@@ -352,7 +408,7 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
     }));
     const body = await response.json();
     assert.equal(response.status, HTTP_STATUS.OK);
-    assert.equal(body.contentEvaluation.onTopic, "yes");
+    assert.equal(body.contentEvaluation.mark, 5);
     assert.equal(fetchCalls.length, 1);
   });
 
@@ -447,7 +503,7 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
     }));
     const body = await response.json();
     assert.equal(response.status, HTTP_STATUS.OK);
-    assert.equal(body.contentEvaluation.onTopic, "yes");
+    assert.equal(body.contentEvaluation.mark, 5);
     assert.equal(logged.some((line) => line.includes("Failed to save content evaluation")), true);
     assert.equal(logged.join("\n").includes("uniquecats"), false);
     assert.equal(logged.join("\n").includes("SECRET_DB"), false);
@@ -470,7 +526,8 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
     assert.equal(typeof patch.value, "object");
     assert.notEqual(typeof patch, "string");
     assert.equal(patch.type, 3802);
-    assert.equal(patch.value.contentEvaluation.onTopic, "yes");
+    assert.equal(patch.value.contentEvaluation.mark, 5);
+    assert.equal(patch.value.contentEvaluation.areaBands.topic, "7-8");
     assert.equal(update.values[1], CHECK_ID);
     assert.equal(update.values[2], LONG_TEXT);
     assert.equal(update.values[3], TOPIC);

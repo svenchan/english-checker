@@ -1,7 +1,15 @@
 // lib/utils.js
 
 import { MISTAKE_TYPE_LABELS, MISTAKE_TYPE_COLORS, SCORE_COLORS } from "./constants.js";
-import { ON_TOPIC_LABELS } from "./contentEvaluation.js";
+import {
+  CONTENT_EVAL_BAND_LABELS,
+  CONTENT_EVAL_CHECK_KEYS,
+  CONTENT_EVAL_CHECK_LABELS,
+  contentEvalProgressMessage,
+  isLegacyContentEvaluation,
+  ON_TOPIC_LABELS,
+  validateContentEvaluation
+} from "./contentEvaluation.js";
 
 export function getScoreColor(score = 0) {
   if (typeof score !== "number" || !Number.isFinite(score)) return SCORE_COLORS.low;
@@ -78,8 +86,9 @@ export function buildCopyText(text = "", feedback) {
       copyText += `【間違い】\nなし - 完璧です！\n`;
     }
 
-    if (feedback.contentEvaluation && typeof feedback.contentEvaluation === "object") {
-      copyText = appendContentEvaluation(copyText, feedback.contentEvaluation);
+    const contentEvaluation = validateContentEvaluation(feedback.contentEvaluation);
+    if (contentEvaluation) {
+      copyText = appendContentEvaluation(copyText, contentEvaluation);
     } else if (feedback.topicFeedback) {
       copyText += `\n【テーマフィードバック】\n`;
       if (feedback.topicFeedback.onTopicSummary) {
@@ -111,6 +120,50 @@ export function buildCopyText(text = "", feedback) {
 }
 
 function appendContentEvaluation(copyText, evaluation) {
+  if (isLegacyContentEvaluation(evaluation)) {
+    return appendLegacyContentEvaluation(copyText, evaluation);
+  }
+
+  let next = `${copyText}\n【内容】\n`;
+  if (typeof evaluation.mark === "number") {
+    const message = contentEvalProgressMessage(evaluation.mark);
+    if (message) next += `${message}\n`;
+  }
+
+  for (const key of CONTENT_EVAL_CHECK_KEYS) {
+    const label = CONTENT_EVAL_BAND_LABELS[evaluation.areaBands?.[key]];
+    if (label) next += `${CONTENT_EVAL_CHECK_LABELS[key]}: ${label}\n`;
+  }
+
+  if (evaluation.weakArea && CONTENT_EVAL_CHECK_LABELS[evaluation.weakArea]) {
+    next += `特に伸ばしたいところ: ${CONTENT_EVAL_CHECK_LABELS[evaluation.weakArea]}\n`;
+  }
+
+  if (evaluation.good) {
+    next += `\n【よかったところ】\n`;
+    if (evaluation.good.quote) next += `「${evaluation.good.quote}」\n`;
+    if (evaluation.good.comment) next += `${evaluation.good.comment}\n`;
+  }
+
+  if (Array.isArray(evaluation.improvements) && evaluation.improvements.length > 0) {
+    next += `\n【改善ポイント】\n`;
+    for (const improvement of evaluation.improvements) {
+      next += `\n`;
+      if (improvement.check && CONTENT_EVAL_CHECK_LABELS[improvement.check]) {
+        next += `${CONTENT_EVAL_CHECK_LABELS[improvement.check]}\n`;
+      }
+      if (improvement.quote) next += `「${improvement.quote}」\n`;
+      if (improvement.comment) next += `${improvement.comment}\n`;
+      if (improvement.question) next += `考えてみよう: ${improvement.question}\n`;
+      if (improvement.before) next += `前: ${improvement.before}\n`;
+      if (improvement.after) next += `後: ${improvement.after}\n`;
+    }
+  }
+
+  return next;
+}
+
+function appendLegacyContentEvaluation(copyText, evaluation) {
   const label = ON_TOPIC_LABELS[evaluation.onTopic] || "";
   let next = `${copyText}\n【内容】\n`;
   if (label) next += `${label}\n`;

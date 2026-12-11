@@ -34,18 +34,22 @@ test("content eval prompt includes the topic and the student text", () => {
   assert.equal(prompt.includes("PREP"), false);
 });
 
-test("content eval system message judges content in English and keeps values Japanese", () => {
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.startsWith("You are an English writing teacher"));
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("easy Japanese"));
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("Do not comment on grammar"));
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("Do not use PREP"));
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("Do not rewrite"));
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("model essay"));
+test("content eval system message uses the rubric and keeps comments Japanese", () => {
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.startsWith("You are a friendly reader"));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("simple Japanese"));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("Grammar, spelling, and punctuation are checked separately"));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("RUBRIC"));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("SCORING"));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("FEEDBACK"));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("do not rewrite"));
   assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("<student_text>"));
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes('"onTopic"'));
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("vaguePoints"));
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("missingPoints"));
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("suggestions"));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes('"area_bands"'));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes('"weak_area"'));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes('"mark"'));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes('"good"'));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes('"improvements"'));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("new_information"));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("connections"));
   assert.equal(CONTENT_EVAL_SYSTEM_MESSAGE.includes("prepChecklist"), false);
   assert.equal(CONTENT_EVAL_SYSTEM_MESSAGE.includes("topicFeedback"), false);
 });

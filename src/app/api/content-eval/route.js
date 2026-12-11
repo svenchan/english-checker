@@ -10,7 +10,7 @@ import { CHECKER_MODES } from "@/config/testMode";
 import { MAX_CHAR_COUNT } from "@/features/writing-checker/constants";
 import { CHECK_RATE_LIMIT_SECONDS } from "@/lib/checkRateLimit";
 import { CONTENT_EVAL_MESSAGES, contentEvalGate } from "@/lib/contentEvalGate";
-import { hasContentEvaluation, validateContentEvaluation } from "@/lib/contentEvaluation";
+import { validateContentEvaluation } from "@/lib/contentEvaluation";
 import {
   releaseContentEvalSession,
   tryConsumeContentEvalSession
@@ -99,9 +99,9 @@ export async function POST(req) {
       if (row.status !== "ok" && row.status !== "too_short") {
         return finish(jsonError(CONTENT_EVAL_MESSAGES.mismatch, HTTP_STATUS.BAD_REQUEST));
       }
-      const stored = feedbackObject(row.feedback).contentEvaluation;
-      if (row.status === "ok" && hasContentEvaluation(stored)) {
-        return finish(evaluationResponse(validateContentEvaluation(stored)));
+      const stored = validateContentEvaluation(feedbackObject(row.feedback).contentEvaluation);
+      if (row.status === "ok" && stored) {
+        return finish(evaluationResponse(stored));
       }
     }
 
@@ -162,7 +162,11 @@ export async function POST(req) {
       ));
     }
 
-    const contentEvaluation = validateContentEvaluation(groqResult.parsed);
+    const contentEvaluation = validateContentEvaluation(groqResult.parsed, { allowLegacy: false });
+    if (!contentEvaluation) {
+      console.error("Content evaluation returned an unusable shape");
+      return finish(jsonError(ERRORS.SERVER_ERROR, HTTP_STATUS.SERVER_ERROR));
+    }
     if (submissionId) {
       await mergeContentEvaluation(submissionId, text, topicText, contentEvaluation);
     }
