@@ -6,6 +6,14 @@ const UUID_RE =
 const READ_FAILED_LOG = "Failed to read check for content evaluation";
 const SAVE_FAILED_LOG = "Failed to save content evaluation";
 
+const CONTENT_METRIC_COLUMNS = [
+  "content_duration_ms",
+  "content_model",
+  "content_used_fallback",
+  "content_prompt_tokens",
+  "content_completion_tokens"
+];
+
 let sqlOverride = null;
 
 /**
@@ -35,6 +43,19 @@ async function resolveSql() {
 function logCode(label, error) {
   const code = error && typeof error === "object" && error.code ? String(error.code) : "";
   console.error(label, code);
+}
+
+/**
+ * True when Postgres rejected an update because one of the content metric
+ * columns is not there yet. The caller then keeps the feedback-only merge.
+ */
+export function isMissingContentMetricColumnError(error) {
+  if (!error || String(error.code) !== "42703") return false;
+  if (typeof error.column === "string" && CONTENT_METRIC_COLUMNS.includes(error.column)) {
+    return true;
+  }
+  const message = typeof error.message === "string" ? error.message : "";
+  return CONTENT_METRIC_COLUMNS.some((column) => message.includes(`"${column}"`));
 }
 
 /**
@@ -109,6 +130,74 @@ export async function mergeContentEvaluation(id, text, topicText, evaluation) {
     `;
     return Array.isArray(rows) && rows.length > 0;
   } catch (error) {
+    logCode(SAVE_FAILED_LOG, error);
+    return false;
+  }
+}
+
+/**
+ * Merge contentEvaluation into feedback and record the content metrics on the
+ * same row, only while the row still has the same text, topic, and status.
+ * Before the content metric columns exist, fall back to the feedback-only
+ * merge so the evaluation is still shown. Returns true when a row was updated.
+ */
+export async function saveContentEvaluation(id, text, topicText, evaluation, metrics) {
+  const sql = await resolveSql();
+  if (!sql || !isContentEvalId(id)) return false;
+
+  try {
+    const rows = await sql`
+      update checks
+      set feedback = feedback || ${sql.json({ contentEvaluation: evaluation })},
+          content_duration_ms = ${metrics.durationMs},
+          content_model = ${metrics.model},
+          content_used_fallback = ${metrics.usedFallback},
+          content_prompt_tokens = ${metrics.promptTokens},
+          content_completion_tokens = ${metrics.completionTokens}
+      where id = ${id}::uuid
+        and student_text = ${text}
+        and topic_text is not distinct from ${topicText}
+        and status = 'ok'
+        and jsonb_typeof(feedback) = 'object'
+      returning id
+    `;
+    return Array.isArray(rows) && rows.length > 0;
+  } catch (error) {
+    if (isMissingContentMetricColumnError(error)) {
+      return mergeContentEvaluation(id, text, topicText, evaluation);
+    }
+    logCode(SAVE_FAILED_LOG, error);
+    return false;
+  }
+}
+
+/**
+ * Record content metrics only, with no feedback merge. Used when a content
+ * evaluation failed or returned an unusable shape, so there is no evaluation
+ * to store but duration and fallback use are still worth keeping.
+ * Returns true when a row was updated.
+ */
+export async function recordContentEvaluationMetrics(id, text, topicText, metrics) {
+  const sql = await resolveSql();
+  if (!sql || !isContentEvalId(id)) return false;
+
+  try {
+    const rows = await sql`
+      update checks
+      set content_duration_ms = ${metrics.durationMs},
+          content_model = ${metrics.model},
+          content_used_fallback = ${metrics.usedFallback},
+          content_prompt_tokens = ${metrics.promptTokens},
+          content_completion_tokens = ${metrics.completionTokens}
+      where id = ${id}::uuid
+        and student_text = ${text}
+        and topic_text is not distinct from ${topicText}
+        and status = 'ok'
+      returning id
+    `;
+    return Array.isArray(rows) && rows.length > 0;
+  } catch (error) {
+    if (isMissingContentMetricColumnError(error)) return false;
     logCode(SAVE_FAILED_LOG, error);
     return false;
   }

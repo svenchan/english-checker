@@ -58,10 +58,14 @@ const MISSING_TABLE = "42P01";
 const UNDEFINED_COLUMN = "42703";
 const MISSING_CONTENT_EVAL_COLUMN_LOG =
   "content_eval_count is missing; digest treats it as 0";
+const CONTENT_TOKEN_COLUMNS = ["content_prompt_tokens", "content_completion_tokens"];
+const MISSING_CONTENT_METRIC_COLUMN_LOG =
+  "content metric columns are missing; digest counts 0 content tokens";
 
 let clock = () => new Date();
 let sqlOverride = null;
 let loggedMissingContentEvalColumn = false;
+let loggedMissingContentMetricColumn = false;
 
 export function setDigestClock(nextClock) {
   if (typeof nextClock === "function") {
@@ -80,6 +84,7 @@ export function resetDigest() {
   clock = () => new Date();
   sqlOverride = null;
   loggedMissingContentEvalColumn = false;
+  loggedMissingContentMetricColumn = false;
 }
 
 export function isDigestDay(value) {
@@ -127,6 +132,22 @@ function noteMissingContentEvalColumn() {
   if (loggedMissingContentEvalColumn) return;
   console.error(MISSING_CONTENT_EVAL_COLUMN_LOG);
   loggedMissingContentEvalColumn = true;
+}
+
+function isMissingContentMetricColumn(error) {
+  if (!error || typeof error !== "object") return false;
+  if (String(error.code) !== UNDEFINED_COLUMN) return false;
+  if (typeof error.column === "string" && CONTENT_TOKEN_COLUMNS.includes(error.column)) {
+    return true;
+  }
+  const message = typeof error.message === "string" ? error.message : "";
+  return CONTENT_TOKEN_COLUMNS.some((column) => message.includes(column));
+}
+
+function noteMissingContentMetricColumn() {
+  if (loggedMissingContentMetricColumn) return;
+  console.error(MISSING_CONTENT_METRIC_COLUMN_LOG);
+  loggedMissingContentMetricColumn = true;
 }
 
 function readSafeInt(value) {
@@ -445,6 +466,38 @@ async function readDailyReservation(sql, day) {
 }
 
 /**
+ * Content-evaluation token totals for one Asia/Tokyo day. Grammar token
+ * columns are summed in loadDigestStats; content columns are read separately
+ * so a missing column counts as 0 instead of failing the whole digest.
+ */
+async function readContentTokens(sql, day) {
+  try {
+    const rows = await sql`
+      select
+        coalesce(sum(content_prompt_tokens), 0)::bigint as prompt_tokens,
+        coalesce(sum(content_completion_tokens), 0)::bigint as completion_tokens
+      from public.checks
+      where (created_at at time zone 'Asia/Tokyo')::date = ${day}::date
+    `;
+    const row = Array.isArray(rows) && rows.length > 0 ? rows[0] : {};
+    const prompt = readToken(row.prompt_tokens);
+    const completion = readToken(row.completion_tokens);
+    return {
+      ok: true,
+      promptTokens: prompt == null ? 0n : prompt,
+      completionTokens: completion == null ? 0n : completion
+    };
+  } catch (error) {
+    if (isMissingContentMetricColumn(error)) {
+      noteMissingContentMetricColumn();
+      return { ok: true, promptTokens: 0n, completionTokens: 0n };
+    }
+    logDigestFailure(error, "content_tokens");
+    return { ok: false, reason: "error" };
+  }
+}
+
+/**
  * Read-only aggregates for one Asia/Tokyo day.
  * Never selects student_text, topic_text, or feedback.
  */
@@ -500,6 +553,16 @@ export async function loadDigestStats(day, sql) {
     stats.content_eval_count = reserved.contentEvalCount;
   } catch (error) {
     logDigestFailure(error, "cap");
+    return { ok: false, reason: "error" };
+  }
+
+  try {
+    const content = await readContentTokens(sql, day);
+    if (!content.ok) return content;
+    stats.prompt_tokens = stats.prompt_tokens + content.promptTokens;
+    stats.completion_tokens = stats.completion_tokens + content.completionTokens;
+  } catch (error) {
+    logDigestFailure(error, "content_tokens");
     return { ok: false, reason: "error" };
   }
 

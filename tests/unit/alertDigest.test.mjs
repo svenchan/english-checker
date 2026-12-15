@@ -102,8 +102,10 @@ function baseStats(overrides = {}) {
 
 function createDigestDb({
   checksRow = {},
+  contentTokensRow = {},
   reserved = 0,
   failChecks = null,
+  failContentTokens = null,
   failReserved = null,
   failInsert = null
 } = {}) {
@@ -112,6 +114,10 @@ function createDigestDb({
   const sql = async (strings, ...values) => {
     const text = strings.join(" ").replace(/\s+/g, " ").trim().toLowerCase();
     calls.push({ text, values: [...values] });
+    if (text.startsWith("select") && text.includes("content_prompt_tokens")) {
+      if (failContentTokens) throw failContentTokens;
+      return [contentTokensRow];
+    }
     if (text.startsWith("select") && text.includes("from public.checks")) {
       if (failChecks) throw failChecks;
       return [checksRow];
@@ -754,6 +760,63 @@ describe("daily digest", { concurrency: 1 }, () => {
     assert.deepEqual(evaluateDigestConditions(first.stats), ["reservation_gap"]);
     assert.equal(reservedReads, 2);
     assert.deepEqual(errors, ["content_eval_count is missing; digest treats it as 0"]);
+    assert.equal(errors.join("\n").includes("SECRET"), false);
+  });
+
+  test("content tokens are added to the digest token totals and cost", async () => {
+    delete process.env.ALERT_GITHUB_TOKEN;
+    delete process.env.DATABASE_URL;
+    const db = createDigestDb({
+      checksRow: {
+        checks: 1,
+        errors: 0,
+        fallback: 0,
+        max_duration_ms: 10,
+        prompt_tokens: "100",
+        completion_tokens: "50"
+      },
+      contentTokensRow: {
+        prompt_tokens: "40",
+        completion_tokens: "10"
+      },
+      reserved: 1
+    });
+    const loaded = await loadDigestStats("2026-11-29", db.sql);
+    assert.equal(loaded.ok, true);
+    assert.equal(loaded.stats.prompt_tokens, 140n);
+    assert.equal(loaded.stats.completion_tokens, 60n);
+    assert.equal(loaded.stats.estimated_cost_usd, "0.000029");
+  });
+
+  test("missing content metric columns count as 0 content tokens and are logged once", async () => {
+    const errors = [];
+    console.error = (...args) => {
+      errors.push(args.map((part) => String(part)).join(" "));
+    };
+    const missing = new Error('column "content_prompt_tokens" does not exist SECRET');
+    missing.code = "42703";
+    missing.column = "content_prompt_tokens";
+    const db = createDigestDb({
+      checksRow: {
+        checks: 1,
+        errors: 0,
+        fallback: 0,
+        max_duration_ms: 10,
+        prompt_tokens: "100",
+        completion_tokens: "50"
+      },
+      failContentTokens: missing,
+      reserved: 1
+    });
+    const first = await loadDigestStats("2026-11-29", db.sql);
+    const second = await loadDigestStats("2026-11-29", db.sql);
+    assert.equal(first.ok, true);
+    assert.equal(first.stats.prompt_tokens, 100n);
+    assert.equal(first.stats.completion_tokens, 50n);
+    assert.equal(second.stats.prompt_tokens, 100n);
+    assert.deepEqual(errors, [
+      "content metric columns are missing; digest counts 0 content tokens"
+    ]);
     assert.equal(errors.join("\n").includes("SECRET"), false);
   });
 
