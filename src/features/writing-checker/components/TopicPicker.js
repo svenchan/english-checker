@@ -59,6 +59,7 @@ export function TopicPicker({ value, onChange, presetGroups = TOPIC_PRESET_GROUP
             value={draft}
             disabled={isFreeDisabled}
             onChange={(event) => setDraft(event.target.value)}
+            onBlur={submitDraft}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();

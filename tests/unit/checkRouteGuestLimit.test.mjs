@@ -318,11 +318,26 @@ describe("POST /api/check guest daily limit", { concurrency: 1 }, () => {
         choices: [{
           message: {
             content: JSON.stringify({
-              onTopic: "yes",
-              onTopicSummary: "テーマに合っています。",
-              vaguePoints: [{ note: "いつかがあいまいです。" }],
-              missingPoints: [{ note: "理由がありません。" }],
-              suggestions: "理由を書きましょう。"
+              area_bands: {
+                topic: "7-8",
+                new_information: "7-8",
+                structure: "7-8",
+                connections: "5-6"
+              },
+              weak_area: null,
+              mark: 7,
+              good: {
+                quote: "I play badminton every day.",
+                comment: "毎日していることが伝わるね。"
+              },
+              improvements: [{
+                check: "connections",
+                quote: "I like badminton. I am not good at it.",
+                comment: "but でつなぐと分かりやすいよ。",
+                question: null,
+                before: "I like badminton. I am not good at it.",
+                after: "I like badminton, but I am not good at it."
+              }]
             })
           }
         }]

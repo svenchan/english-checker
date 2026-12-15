@@ -8,18 +8,20 @@ import {
 import { ERRORS, HTTP_STATUS } from "@/config/errors";
 import { CHECKER_MODES } from "@/config/testMode";
 import { MAX_CHAR_COUNT } from "@/features/writing-checker/constants";
+import { metricsFromGroq } from "@/lib/checkMetrics";
 import { CHECK_RATE_LIMIT_SECONDS } from "@/lib/checkRateLimit";
 import { CONTENT_EVAL_MESSAGES, contentEvalGate } from "@/lib/contentEvalGate";
-import { hasContentEvaluation, validateContentEvaluation } from "@/lib/contentEvaluation";
+import { validateContentEvaluation } from "@/lib/contentEvaluation";
 import {
   releaseContentEvalSession,
   tryConsumeContentEvalSession
 } from "@/lib/contentEvalSessionLimit";
 import {
   feedbackObject,
-  mergeContentEvaluation,
   readCheckForContentEval,
-  sameTopic
+  recordContentEvaluationMetrics,
+  sameTopic,
+  saveContentEvaluation
 } from "@/lib/contentEvaluationStore";
 import { tryReserveContentEvaluation } from "@/lib/dailyCheckCap";
 import { attachGuestCookie, getGuestSession } from "@/lib/guestSession";
@@ -55,6 +57,9 @@ function evaluationResponse(contentEvaluation) {
 }
 
 export async function POST(req) {
+  // Captured before the check is read so content_duration_ms includes the
+  // whole request, the same way a grammar check times its queue wait.
+  const startedAt = Date.now();
   const sessionInfo = getGuestSession(req);
   let sessionSlot = null;
 
@@ -99,9 +104,9 @@ export async function POST(req) {
       if (row.status !== "ok" && row.status !== "too_short") {
         return finish(jsonError(CONTENT_EVAL_MESSAGES.mismatch, HTTP_STATUS.BAD_REQUEST));
       }
-      const stored = feedbackObject(row.feedback).contentEvaluation;
-      if (row.status === "ok" && hasContentEvaluation(stored)) {
-        return finish(evaluationResponse(validateContentEvaluation(stored)));
+      const stored = validateContentEvaluation(feedbackObject(row.feedback).contentEvaluation);
+      if (row.status === "ok" && stored) {
+        return finish(evaluationResponse(stored));
       }
     }
 
@@ -144,6 +149,14 @@ export async function POST(req) {
 
     if (!groqResult.ok) {
       releaseSessionSlot();
+      if (submissionId) {
+        await recordContentEvaluationMetrics(
+          submissionId,
+          text,
+          topicText,
+          metricsFromGroq(groqResult, startedAt)
+        );
+      }
       if (groqResult.rateLimited) {
         return finish(rateLimitedResponse(
           parseRetryAfterSeconds(
@@ -162,9 +175,27 @@ export async function POST(req) {
       ));
     }
 
-    const contentEvaluation = validateContentEvaluation(groqResult.parsed);
+    const contentEvaluation = validateContentEvaluation(groqResult.parsed, { allowLegacy: false });
+    if (!contentEvaluation) {
+      console.error("Content evaluation returned an unusable shape");
+      if (submissionId) {
+        await recordContentEvaluationMetrics(
+          submissionId,
+          text,
+          topicText,
+          metricsFromGroq(groqResult, startedAt)
+        );
+      }
+      return finish(jsonError(ERRORS.SERVER_ERROR, HTTP_STATUS.SERVER_ERROR));
+    }
     if (submissionId) {
-      await mergeContentEvaluation(submissionId, text, topicText, contentEvaluation);
+      await saveContentEvaluation(
+        submissionId,
+        text,
+        topicText,
+        contentEvaluation,
+        metricsFromGroq(groqResult, startedAt)
+      );
     }
 
     return finish(evaluationResponse(contentEvaluation));
