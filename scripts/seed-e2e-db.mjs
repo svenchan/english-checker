@@ -77,7 +77,7 @@ try {
       set password_hash = excluded.password_hash
   `;
 
-  console.log(`E2E database ready. Teacher "${username}" upserted.`);
+  console.log("E2E database ready. Teacher account upserted.");
 } catch (error) {
   console.error("E2E database setup failed:", error.message);
   process.exit(1);
