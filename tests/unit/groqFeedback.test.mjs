@@ -6,6 +6,7 @@ import {
   FALLBACK_GROQ_MODEL,
   GROQ_SPEND_LIMIT_LOG,
   fetchGroqFeedback,
+  groqBaseUrl,
   shouldForceFallback
 } from "../../src/app/api/check/groqFeedback.js";
 
@@ -477,4 +478,23 @@ test("missing usage is null and a response model that is not the one we called i
     assert.equal(result.promptTokens, null);
     assert.equal(result.completionTokens, null);
   }
+});
+
+test("groqBaseUrl defaults to Groq and honors GROQ_BASE_URL", () => {
+  assert.equal(
+    groqBaseUrl({}),
+    "https://api.groq.com/openai/v1"
+  );
+  assert.equal(
+    groqBaseUrl({ GROQ_BASE_URL: "http://127.0.0.1:9333" }),
+    "http://127.0.0.1:9333"
+  );
+  assert.equal(
+    groqBaseUrl({ GROQ_BASE_URL: "http://127.0.0.1:9333/" }),
+    "http://127.0.0.1:9333"
+  );
+  assert.equal(
+    groqBaseUrl({ GROQ_BASE_URL: "   " }),
+    "https://api.groq.com/openai/v1"
+  );
 });
