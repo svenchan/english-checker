@@ -52,8 +52,26 @@ npm run dev
 - `npm run build` — lint, then production build
 - `npm start` — production server
 - `npm test` — unit tests with Node's built-in test runner
+- `npm run test:e2e` — Playwright end-to-end tests (see below)
 
 Preview and load tests use a separate database. See [Preview test database](docs/preview-test-database.md).
+
+### End-to-end tests
+
+Playwright covers the main learner and teacher flows — practice check, time attack, and teacher sign-in/replay — against a production build. It uses only synthetic writing, never real student text, and never calls the real Groq API or the class Neon database.
+
+The suite needs a throwaway Postgres database and a built app:
+
+```bash
+export E2E_DATABASE_URL="postgres://postgres:postgres@localhost:5432/postgres"
+npm run build                 # production build (required before next start)
+npx playwright install chromium
+npm run test:e2e
+```
+
+`E2E_DATABASE_URL` points at a database you can throw away (for example a local `docker run -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16`). It is deliberately a different variable from `DATABASE_URL`, so the suite can never touch the class/production Neon database even when `.env.local` is present. `tests/e2e/global-setup.mjs` applies the schema and seeds a `teacher` / `e2e-password` account before the tests run.
+
+The tests start two local servers through `playwright.config.mjs`: a mock Groq endpoint (so the checker returns deterministic feedback) and `next start` with `GROQ_BASE_URL` pointing at that mock. CI runs the same suite in the `End-to-end tests` job.
 
 Daily check counts, latency, token totals, and an estimated Groq cost are SQL queries in [Usage queries](docs/usage-queries.md). Run them on the Preview branch or with a read-only role. They do not select student writing.
 

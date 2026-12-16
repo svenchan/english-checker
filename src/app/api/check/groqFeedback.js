@@ -4,7 +4,22 @@ import { CHECK_RATE_LIMIT_SECONDS } from "../../../lib/checkRateLimit.js";
 import { metricModel, metricTokenCount } from "../../../lib/checkMetrics.js";
 import { parseRetryAfterSeconds } from "../../../lib/retryAfter.js";
 
-export const GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions";
+const DEFAULT_GROQ_BASE_URL = "https://api.groq.com/openai/v1";
+
+/**
+ * Base URL for the Groq OpenAI-compatible endpoint. Tests point this at a
+ * local mock server via GROQ_BASE_URL; production leaves it unset.
+ * @param {NodeJS.ProcessEnv} [env]
+ */
+export function groqBaseUrl(env = process.env) {
+  const raw = env?.GROQ_BASE_URL;
+  if (typeof raw === "string" && raw.trim()) {
+    return raw.trim().replace(/\/+$/, "");
+  }
+  return DEFAULT_GROQ_BASE_URL;
+}
+
+export const GROQ_CHAT_COMPLETIONS_URL = `${groqBaseUrl()}/chat/completions`;
 
 // Same Groq key and JSON object mode as the primary. Same gpt-oss family
 // (a bigger model): this covers a 20b-specific outage or a 20b JSON failure,

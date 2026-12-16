@@ -11,6 +11,7 @@
     "build": "npm run lint && next build",
     "start": "next start",
     "test": "node --loader ts-node/esm --test \"tests/unit/**/*.test.mjs\"",
+    "test:e2e": "playwright test",
     "lint": "eslint ."
   },
   "dependencies": {
@@ -23,6 +24,7 @@
     "sanitize-html": "^2.18.2"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "autoprefixer": "^10.4.22",
