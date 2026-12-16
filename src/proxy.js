@@ -22,7 +22,7 @@ export async function proxy(request) {
 	const scriptSrc = [`'self'`, `'nonce-${nonce}'`];
 
 	if (process.env.NODE_ENV !== "production") {
-		scriptSrc.push("'unsafe-eval'");
+		scriptSrc.push("'unsafe-eval'", "https://va.vercel-scripts.com");
 	}
 
 	const styleSrc = [`'self'`, `'nonce-${nonce}'`];
