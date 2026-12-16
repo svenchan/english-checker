@@ -1,5 +1,6 @@
 import "./globals.css";
 import { headers } from 'next/headers';
+import { Analytics } from "@vercel/analytics/next";
 
 export const metadata = {
   title: "英作チェッカー",
@@ -16,6 +17,7 @@ export default async function RootLayout({ children }) {
       </head>
       <body className="bg-slate-50 text-slate-900">
         {children}
+        <Analytics />
       </body>
     </html>
   );

@@ -85,6 +85,8 @@ Students use the checker with no account. The app stores anonymous writing, AI f
 
 Operational alerts, described in [Operational alerts](docs/alerts.md), may record the alert type, time, environment, counts, durations, a model id, the cap, and a short error code. The daily digest records the same kind of counts for one day. They do not include the writing, the topic, the feedback, or any secret.
 
+Vercel Web Analytics is loaded in the root layout with `<Analytics />` from `@vercel/analytics/next`. It reads page views and route names only. It does not receive the writing, the topic, or the feedback.
+
 Submitted text is sent to Groq in the United States for grammar analysis. Zero Data Retention is enabled: Groq processes the text in memory and does not store prompts or responses.
 
 A submission can incidentally contain a name if a student writes a self-introduction. That text is not collected in a structured way, is not linked to a person, and is not retained by the AI provider.
