@@ -21,12 +21,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: 'npm'
@@ -41,13 +41,13 @@ jobs:
           git checkout -B "$BRANCH_NAME"
           echo "name=$BRANCH_NAME" >> "$GITHUB_OUTPUT"
 
-      - name: Set up Python & OpenHands SDK
-        uses: actions/setup-python@v5
+      - name: Set up Python & OpenHands
+        uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: |
           pip install --upgrade pip
-          pip install openhands-sdk
+          pip install openhands-sdk openhands-tools
 
       - name: Run OpenHands with DeepSeek
         env:
@@ -63,6 +63,8 @@ jobs:
           python - <<'EOF'
           import os
           from openhands.sdk import LLM, Agent, Conversation, Tool
+          from openhands.tools.file_editor import FileEditorTool
+          from openhands.tools.terminal import TerminalTool
 
           llm = LLM(
               model=os.environ["LLM_MODEL"],
@@ -86,7 +88,13 @@ jobs:
           - Run `npm test` and `npm run build` before finishing and fix any failures.
           """
 
-          agent = Agent(llm=llm, tools=[Tool(name="terminal"), Tool(name="file_editor")])
+          agent = Agent(
+              llm=llm,
+              tools=[
+                  Tool(name=TerminalTool.name),
+                  Tool(name=FileEditorTool.name),
+              ],
+          )
           conversation = Conversation(agent=agent, workspace=".")
           conversation.send_message(prompt)
           conversation.run()
