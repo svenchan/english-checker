@@ -17,19 +17,12 @@ const ID = "11111111-1111-4111-8111-111111111111";
 const TEXT = "I like uniquecats.";
 const TOPIC = "pets";
 const EVALUATION = {
-  mark: 5,
-  areaBands: {
-    topic: "7-8",
-    newInformation: "5-6",
-    structure: "5-6",
-    connections: "3-4"
-  },
-  weakArea: "connections",
-  good: {
-    quote: "I play badminton every day.",
-    comment: "毎日していることが伝わるね。"
-  },
-  improvements: []
+  scores: {
+    topic: 7,
+    understandability: 6,
+    structure: 5,
+    connections: 3
+  }
 };
 
 afterEach(() => {
@@ -81,7 +74,7 @@ test("a string patch concatenates to an array, and a sql.json patch stays an obj
   assert.equal(merged.kind, "object");
   assert.equal(Array.isArray(merged.value), false);
   assert.equal(merged.value.overallScore, 90);
-  assert.equal(merged.value.contentEvaluation.mark, 5);
+  assert.deepEqual(merged.value.contentEvaluation.scores, EVALUATION.scores);
 });
 
 function createStore(row) {
@@ -213,7 +206,7 @@ test("saveContentEvaluation merges feedback and records content metrics", async 
   const update = calls.find((call) => call.text.includes("update"));
   assert.ok(update);
   assert.equal(update.values[0].type, 3802);
-  assert.equal(update.values[0].value.contentEvaluation.mark, 5);
+  assert.deepEqual(update.values[0].value.contentEvaluation.scores, EVALUATION.scores);
   assert.equal(update.values[1], 1234);
   assert.equal(update.values[2], "openai/gpt-oss-20b");
   assert.equal(update.values[3], false);
@@ -342,14 +335,14 @@ test("real Postgres stores contentEvaluation as a jsonb object", {
         select
           jsonb_typeof(feedback) as kind,
           jsonb_typeof(feedback->'contentEvaluation') as eval_kind,
-          feedback->'contentEvaluation'->>'mark' as mark,
+          feedback->'contentEvaluation'->'scores'->>'topic' as topic_score,
           feedback->>'overallScore' as score
         from checks
         where id = ${id}::uuid
       `;
       assert.equal(row.kind, "object");
       assert.equal(row.eval_kind, "object");
-      assert.equal(row.mark, "5");
+      assert.equal(row.topic_score, "7");
       assert.equal(row.score, "90");
       throw new Error("rollback");
     });

@@ -34,22 +34,25 @@ test("content eval prompt includes the topic and the student text", () => {
   assert.equal(prompt.includes("PREP"), false);
 });
 
-test("content eval system message uses the rubric and keeps comments Japanese", () => {
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.startsWith("You are a friendly reader"));
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("simple Japanese"));
+test("content eval system message scores the four areas and returns only scores", () => {
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.startsWith("You score the content"));
   assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("Grammar, spelling, and punctuation are checked separately"));
   assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("RUBRIC"));
   assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("SCORING"));
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("FEEDBACK"));
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("do not rewrite"));
   assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("<student_text>"));
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes('"area_bands"'));
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes('"weak_area"'));
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes('"mark"'));
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes('"good"'));
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes('"improvements"'));
-  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("new_information"));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes('{"scores":{"topic":6,"understandability":4,"structure":5,"connections":3}}'));
+  assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("understandability"));
   assert.ok(CONTENT_EVAL_SYSTEM_MESSAGE.includes("connections"));
+  for (const removed of [
+    "area_bands",
+    "weak_area",
+    "new_information",
+    '"mark"',
+    '"good"',
+    "improvements"
+  ]) {
+    assert.equal(CONTENT_EVAL_SYSTEM_MESSAGE.includes(removed), false, removed);
+  }
   assert.equal(CONTENT_EVAL_SYSTEM_MESSAGE.includes("prepChecklist"), false);
   assert.equal(CONTENT_EVAL_SYSTEM_MESSAGE.includes("topicFeedback"), false);
 });
