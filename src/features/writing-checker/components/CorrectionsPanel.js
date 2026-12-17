@@ -8,10 +8,7 @@ import { Tooltip } from "@/shared/components/ui/Tooltip";
 import { CONTENT_EVAL_MESSAGES, contentEvalCacheKey, contentEvalDisabledReason, contentEvalGate } from "@/lib/contentEvalGate";
 import {
   CONTENT_EVAL_BAND_LABELS,
-  CONTENT_EVAL_CHECK_KEYS,
-  CONTENT_EVAL_CHECK_LABELS,
-  contentEvalBand,
-  contentEvalOverallScore,
+  contentEvalAreaScores,
   contentEvalProgressMessage,
   hasContentEvaluation,
   isLegacyContentEvaluation,
@@ -126,7 +123,7 @@ function BandBadge({ band }) {
   );
 }
 
-function ContentProgressBar({ score }) {
+function AreaProgressBar({ label, score, band, borderClass }) {
   const filled = Number.isInteger(score) ? Math.max(0, Math.min(8, score)) : 0;
   const message = contentEvalProgressMessage(score);
   const filledClass = filled >= 7
@@ -138,12 +135,12 @@ function ContentProgressBar({ score }) {
         : "bg-orange-300";
 
   return (
-    <div className="mb-4">
-      <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
-        <span className="text-xs font-semibold text-slate-600">内容のできばえ</span>
-        {message ? <span className="text-xs font-medium text-slate-600">{message}</span> : null}
+    <div className={`rounded-md border bg-white px-3 py-2 ${borderClass}`}>
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <span className="text-sm font-medium text-slate-800">{label}</span>
+        <BandBadge band={band} />
       </div>
-      <div className="flex gap-1" role="img" aria-label={message || "内容のできばえ"}>
+      <div className="flex gap-1" role="img" aria-label={`${label}: ${message}`}>
         {Array.from({ length: 8 }, (_, index) => (
           <span
             key={index}
@@ -162,10 +159,9 @@ function ContentEvaluationCard({
   topicIconClass,
   tipsBorder
 }) {
-  const scores = evaluation.scores;
-  const overallScore = contentEvalOverallScore(evaluation);
+  const areas = contentEvalAreaScores(evaluation);
 
-  if (overallScore == null) {
+  if (areas.length === 0) {
     return (
       <div className={`rounded-xl border p-4 ${topicCardClass}`}>
         <div className="mb-3 flex items-center">
@@ -184,24 +180,16 @@ function ContentEvaluationCard({
         <h3 className={`text-sm font-semibold ${topicTitleClass}`}>内容</h3>
       </div>
 
-      <ContentProgressBar score={overallScore} />
-
       <div className="grid gap-2">
-        {CONTENT_EVAL_CHECK_KEYS.map((key) => {
-          const band = contentEvalBand(scores[key]);
-          if (!band) return null;
-          return (
-            <div
-              key={key}
-              className={`flex items-center justify-between gap-2 rounded-md border bg-white px-3 py-2 ${tipsBorder}`}
-            >
-              <span className="text-sm font-medium text-slate-800">
-                {CONTENT_EVAL_CHECK_LABELS[key]}
-              </span>
-              <BandBadge band={band} />
-            </div>
-          );
-        })}
+        {areas.map((area) => (
+          <AreaProgressBar
+            key={area.key}
+            label={area.label}
+            score={area.score}
+            band={area.band}
+            borderClass={tipsBorder}
+          />
+        ))}
       </div>
     </div>
   );

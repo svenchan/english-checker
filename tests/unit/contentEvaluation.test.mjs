@@ -8,6 +8,7 @@ import {
   CONTENT_EVAL_MAX_POINTS,
   CONTENT_EVAL_MAX_SUMMARY,
   contentEvalBand,
+  contentEvalAreaScores,
   contentEvalOverallScore,
   contentEvalProgressMessage,
   isLegacyContentEvaluation,
@@ -131,6 +132,32 @@ test("contentEvalOverallScore averages the four areas and rejects missing scores
   assert.equal(contentEvalOverallScore({ scores: { topic: 6, structure: 5 } }), null);
   assert.equal(contentEvalOverallScore({}), null);
   assert.equal(contentEvalOverallScore(null), null);
+});
+
+test("contentEvalAreaScores returns the four areas stacked in display order", () => {
+  const areas = contentEvalAreaScores({ scores: SCORES });
+  assert.deepEqual(areas.map((area) => area.key), [
+    "topic",
+    "understandability",
+    "structure",
+    "connections"
+  ]);
+  assert.deepEqual(areas.map((area) => area.score), [6, 4, 5, 3]);
+  assert.deepEqual(areas.map((area) => area.band), ["5-6", "3-4", "5-6", "3-4"]);
+  assert.deepEqual(areas.map((area) => area.label), [
+    CONTENT_EVAL_CHECK_LABELS.topic,
+    CONTENT_EVAL_CHECK_LABELS.understandability,
+    CONTENT_EVAL_CHECK_LABELS.structure,
+    CONTENT_EVAL_CHECK_LABELS.connections
+  ]);
+});
+
+test("contentEvalAreaScores returns no bars when a score is missing or unusable", () => {
+  assert.deepEqual(contentEvalAreaScores({ scores: { topic: 6, structure: 5 } }), []);
+  assert.deepEqual(contentEvalAreaScores({ scores: { ...SCORES, topic: 9 } }), []);
+  assert.deepEqual(contentEvalAreaScores({ scores: { ...SCORES, topic: 4.5 } }), []);
+  assert.deepEqual(contentEvalAreaScores({}), []);
+  assert.deepEqual(contentEvalAreaScores(null), []);
 });
 
 test("contentEvalProgressMessage uses qualitative text without a score", () => {
