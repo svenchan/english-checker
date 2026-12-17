@@ -128,6 +128,28 @@ export function contentEvalOverallScore(evaluation) {
 }
 
 /**
+ * The four area scores in display order (topic, understandability, structure,
+ * connections), each with its band. Returns an empty list when any score is
+ * missing or out of range, so the UI never renders a partial bar set.
+ */
+export function contentEvalAreaScores(evaluation) {
+  const scores = evaluation && typeof evaluation === "object" ? evaluation.scores : null;
+  if (!scores || typeof scores !== "object" || Array.isArray(scores)) return [];
+  const areas = [];
+  for (const key of CONTENT_EVAL_CHECK_KEYS) {
+    const score = asScore(scores[key]);
+    if (score == null) return [];
+    areas.push({
+      key,
+      label: CONTENT_EVAL_CHECK_LABELS[key],
+      score,
+      band: contentEvalBand(score)
+    });
+  }
+  return areas;
+}
+
+/**
  * Normalize the content scores, or a legacy PREP-era response, into a shape
  * the UI can render. Returns null when the payload has no usable evaluation.
  * Fresh model output passes allowLegacy: false so an old shape is rejected

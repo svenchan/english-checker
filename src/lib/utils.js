@@ -3,10 +3,7 @@
 import { MISTAKE_TYPE_LABELS, MISTAKE_TYPE_COLORS, SCORE_COLORS } from "./constants.js";
 import {
   CONTENT_EVAL_BAND_LABELS,
-  CONTENT_EVAL_CHECK_KEYS,
-  CONTENT_EVAL_CHECK_LABELS,
-  contentEvalBand,
-  contentEvalOverallScore,
+  contentEvalAreaScores,
   contentEvalProgressMessage,
   isLegacyContentEvaluation,
   ON_TOPIC_LABELS,
@@ -126,16 +123,17 @@ function appendContentEvaluation(copyText, evaluation) {
     return appendLegacyContentEvaluation(copyText, evaluation);
   }
 
-  const overallScore = contentEvalOverallScore(evaluation);
-  if (overallScore == null) return copyText;
+  const areas = contentEvalAreaScores(evaluation);
+  if (areas.length === 0) return copyText;
 
   let next = `${copyText}\n【内容】\n`;
-  const message = contentEvalProgressMessage(overallScore);
-  if (message) next += `${message}\n`;
-
-  for (const key of CONTENT_EVAL_CHECK_KEYS) {
-    const label = CONTENT_EVAL_BAND_LABELS[contentEvalBand(evaluation.scores?.[key])];
-    if (label) next += `${CONTENT_EVAL_CHECK_LABELS[key]}: ${label}\n`;
+  for (const area of areas) {
+    const label = CONTENT_EVAL_BAND_LABELS[area.band];
+    if (!label) continue;
+    const message = contentEvalProgressMessage(area.score);
+    next += message
+      ? `${area.label}: ${label} - ${message}\n`
+      : `${area.label}: ${label}\n`;
   }
 
   return next;
