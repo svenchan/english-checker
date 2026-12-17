@@ -8,8 +8,7 @@ import { Tooltip } from "@/shared/components/ui/Tooltip";
 import { CONTENT_EVAL_MESSAGES, contentEvalCacheKey, contentEvalDisabledReason, contentEvalGate } from "@/lib/contentEvalGate";
 import {
   CONTENT_EVAL_BAND_LABELS,
-  CONTENT_EVAL_CHECK_KEYS,
-  CONTENT_EVAL_CHECK_LABELS,
+  contentEvalAreaScores,
   contentEvalProgressMessage,
   hasContentEvaluation,
   isLegacyContentEvaluation,
@@ -124,9 +123,14 @@ function BandBadge({ band }) {
   );
 }
 
-function ContentProgressBar({ mark }) {
-  const filled = Number.isInteger(mark) ? Math.max(0, Math.min(8, mark)) : 0;
-  const message = contentEvalProgressMessage(mark);
+function AreaProgressBar({ areaKey, label, score, band, feedback, borderClass, isTestMode }) {
+  const [expanded, setExpanded] = useState(false);
+  const filled = Number.isInteger(score) ? Math.max(0, Math.min(8, score)) : 0;
+  const message = contentEvalProgressMessage(score);
+  const descriptionId = `content-area-feedback-${areaKey}`;
+  const toggleClass = isTestMode
+    ? "text-red-700 hover:bg-red-100"
+    : "text-sky-700 hover:bg-sky-100";
   const filledClass = filled >= 7
     ? "bg-green-500"
     : filled >= 5
@@ -136,12 +140,12 @@ function ContentProgressBar({ mark }) {
         : "bg-orange-300";
 
   return (
-    <div className="mb-4">
-      <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
-        <span className="text-xs font-semibold text-slate-600">内容のできばえ</span>
-        {message ? <span className="text-xs font-medium text-slate-600">{message}</span> : null}
+    <div className={`rounded-md border bg-white px-3 py-2 ${borderClass}`}>
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <span className="text-sm font-medium text-slate-800">{label}</span>
+        <BandBadge band={band} />
       </div>
-      <div className="flex gap-1" role="img" aria-label={message || "内容のできばえ"}>
+      <div className="flex gap-1" role="img" aria-label={`${label}: ${message}`}>
         {Array.from({ length: 8 }, (_, index) => (
           <span
             key={index}
@@ -149,6 +153,31 @@ function ContentProgressBar({ mark }) {
           />
         ))}
       </div>
+      {feedback ? (
+        <>
+          <div className="mt-1 flex justify-center">
+            <button
+              type="button"
+              onClick={() => setExpanded((prev) => !prev)}
+              aria-expanded={expanded}
+              aria-controls={descriptionId}
+              aria-label={expanded ? `${label}の説明をとじる` : `${label}の説明をひらく`}
+              className={`inline-flex h-6 w-8 items-center justify-center rounded-md ${toggleClass}`}
+            >
+              <Icons.ChevronDown
+                className={`h-4 w-4 transition-transform ${expanded ? "rotate-180" : ""}`}
+              />
+            </button>
+          </div>
+          <p
+            id={descriptionId}
+            hidden={!expanded}
+            className="mt-1 whitespace-pre-wrap break-words rounded bg-white/70 px-2 py-1 text-sm text-slate-800"
+          >
+            {feedback}
+          </p>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -158,16 +187,12 @@ function ContentEvaluationCard({
   topicCardClass,
   topicTitleClass,
   topicIconClass,
-  tipsBorder
+  tipsBorder,
+  isTestMode
 }) {
-  const improvements = Array.isArray(evaluation.improvements) ? evaluation.improvements : [];
-  const hasBands = CONTENT_EVAL_CHECK_KEYS.some((key) => Boolean(evaluation.areaBands?.[key]));
-  const showEmpty = typeof evaluation.mark !== "number"
-    && !hasBands
-    && !evaluation.good
-    && improvements.length === 0;
+  const areas = contentEvalAreaScores(evaluation);
 
-  if (showEmpty) {
+  if (areas.length === 0) {
     return (
       <div className={`rounded-xl border p-4 ${topicCardClass}`}>
         <div className="mb-3 flex items-center">
@@ -186,107 +211,20 @@ function ContentEvaluationCard({
         <h3 className={`text-sm font-semibold ${topicTitleClass}`}>内容</h3>
       </div>
 
-      {typeof evaluation.mark === "number" ? <ContentProgressBar mark={evaluation.mark} /> : null}
-
-      {hasBands ? (
-        <div className="grid gap-2">
-          {CONTENT_EVAL_CHECK_KEYS.map((key) => {
-            const band = evaluation.areaBands?.[key];
-            if (!band) return null;
-            const weak = evaluation.weakArea === key;
-            return (
-              <div
-                key={key}
-                className={`flex items-center justify-between gap-2 rounded-md border bg-white px-3 py-2 ${
-                  weak ? "border-amber-300" : tipsBorder
-                }`}
-              >
-                <span className="text-sm font-medium text-slate-800">
-                  {CONTENT_EVAL_CHECK_LABELS[key]}
-                </span>
-                <BandBadge band={band} />
-              </div>
-            );
-          })}
-        </div>
-      ) : null}
-
-      {evaluation.weakArea && CONTENT_EVAL_CHECK_LABELS[evaluation.weakArea] ? (
-        <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-          特に伸ばしたいところ: <span className="font-semibold">{CONTENT_EVAL_CHECK_LABELS[evaluation.weakArea]}</span>
-        </p>
-      ) : null}
-
-      {evaluation.good ? (
-        <div className="mt-3 rounded-md border border-green-200 bg-green-50 p-3">
-          <p className="mb-1 text-xs font-semibold text-green-800">よかったところ</p>
-          {evaluation.good.quote ? (
-            <p className="whitespace-pre-wrap break-words text-sm font-medium text-slate-900">
-              「{evaluation.good.quote}」
-            </p>
-          ) : null}
-          {evaluation.good.comment ? (
-            <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-800">
-              {evaluation.good.comment}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-
-      {improvements.length > 0 ? (
-        <div className="mt-3">
-          <p className="mb-2 text-xs font-semibold text-slate-600">改善ポイント</p>
-          <div className="grid gap-2">
-            {improvements.map((improvement, index) => (
-              <div key={index} className={`rounded-md border bg-white p-3 ${tipsBorder}`}>
-                {improvement.check && CONTENT_EVAL_CHECK_LABELS[improvement.check] ? (
-                  <span className="mb-2 inline-block rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-                    {CONTENT_EVAL_CHECK_LABELS[improvement.check]}
-                  </span>
-                ) : null}
-                {improvement.quote ? (
-                  <p className="whitespace-pre-wrap break-words text-sm font-medium text-slate-900">
-                    「{improvement.quote}」
-                  </p>
-                ) : null}
-                {improvement.comment ? (
-                  <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-800">
-                    {improvement.comment}
-                  </p>
-                ) : null}
-                {improvement.question ? (
-                  <p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-800">
-                    <span className="font-semibold">考えてみよう: </span>
-                    {improvement.question}
-                  </p>
-                ) : null}
-                {improvement.before || improvement.after ? (
-                  <div className="mt-2 grid gap-1 rounded-md border border-slate-200 bg-slate-50 p-2 text-sm">
-                    {improvement.before ? (
-                      <p className="whitespace-pre-wrap break-words">
-                        <span className="font-semibold text-slate-600">前: </span>
-                        <span className="text-slate-900">{improvement.before}</span>
-                      </p>
-                    ) : null}
-                    {improvement.after ? (
-                      <p className="whitespace-pre-wrap break-words">
-                        <span className="font-semibold text-slate-600">後: </span>
-                        <span className="text-slate-900">{improvement.after}</span>
-                      </p>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
-
-      {evaluation.mark === 0 && improvements.length === 0 ? (
-        <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-          まずはテーマについて、思いついたことをひとこと書いてみましょう。
-        </p>
-      ) : null}
+      <div className="grid gap-2">
+        {areas.map((area) => (
+          <AreaProgressBar
+            key={area.key}
+            areaKey={area.key}
+            label={area.label}
+            score={area.score}
+            band={area.band}
+            feedback={area.feedback}
+            borderClass={tipsBorder}
+            isTestMode={isTestMode}
+          />
+        ))}
+      </div>
     </div>
   );
 }
@@ -772,6 +710,7 @@ export function CorrectionsPanel({
                 topicIconClass={topicIconClass}
                 tipsBorder={tipsBorder}
                 tipsTitle={tipsTitle}
+                isTestMode={isTestMode}
               />
             )}
             {!allowContentFetch && storedEvaluation && (
@@ -782,6 +721,7 @@ export function CorrectionsPanel({
                 topicIconClass={topicIconClass}
                 tipsBorder={tipsBorder}
                 tipsTitle={tipsTitle}
+                isTestMode={isTestMode}
               />
             )}
             {!allowContentFetch && legacyPrep && (
