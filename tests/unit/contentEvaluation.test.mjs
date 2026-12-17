@@ -4,10 +4,13 @@ import {
   CONTENT_EVAL_BAND_LABELS,
   CONTENT_EVAL_CHECK_KEYS,
   CONTENT_EVAL_CHECK_LABELS,
+  CONTENT_EVAL_DESCRIPTIONS,
   CONTENT_EVAL_MAX_NOTE,
   CONTENT_EVAL_MAX_POINTS,
   CONTENT_EVAL_MAX_SUMMARY,
   contentEvalBand,
+  contentEvalDescription,
+  contentEvalFeedback,
   contentEvalAreaScores,
   contentEvalOverallScore,
   contentEvalProgressMessage,
@@ -50,16 +53,25 @@ test("validateContentEvaluation requires four whole numbers from 1 to 8", () => 
   }
 });
 
-test("validateContentEvaluation keeps only the four scores", () => {
+test("validateContentEvaluation keeps only the four scores and their descriptions", () => {
   const result = validateContentEvaluation({
     scores: { ...SCORES, extra: 8 },
     mark: 5,
     good: { quote: "q", comment: "c" },
     improvements: [],
+    feedback: { topic: "model text must not be kept" },
     secret: "do not keep"
   });
 
-  assert.deepEqual(result, { scores: SCORES });
+  assert.deepEqual(result, {
+    scores: SCORES,
+    feedback: {
+      topic: CONTENT_EVAL_DESCRIPTIONS.topic["5-6"],
+      understandability: CONTENT_EVAL_DESCRIPTIONS.understandability["3-4"],
+      structure: CONTENT_EVAL_DESCRIPTIONS.structure["5-6"],
+      connections: CONTENT_EVAL_DESCRIPTIONS.connections["3-4"]
+    }
+  });
   assert.equal(Object.hasOwn(result, "secret"), false);
   assert.equal(Object.hasOwn(result, "mark"), false);
   assert.equal(Object.hasOwn(result, "good"), false);
@@ -152,6 +164,66 @@ test("contentEvalAreaScores returns the four areas stacked in display order", ()
   ]);
 });
 
+test("each area has one Japanese description for each level band", () => {
+  for (const key of CONTENT_EVAL_CHECK_KEYS) {
+    for (const band of ["1-2", "3-4", "5-6", "7-8"]) {
+      const description = CONTENT_EVAL_DESCRIPTIONS[key][band];
+      assert.equal(typeof description, "string", `${key} ${band}`);
+      assert.ok(description.length > 0, `${key} ${band}`);
+    }
+    assert.equal(contentEvalDescription(key, 1), CONTENT_EVAL_DESCRIPTIONS[key]["1-2"]);
+    assert.equal(contentEvalDescription(key, 2), CONTENT_EVAL_DESCRIPTIONS[key]["1-2"]);
+    assert.equal(contentEvalDescription(key, 3), CONTENT_EVAL_DESCRIPTIONS[key]["3-4"]);
+    assert.equal(contentEvalDescription(key, 4), CONTENT_EVAL_DESCRIPTIONS[key]["3-4"]);
+    assert.equal(contentEvalDescription(key, 5), CONTENT_EVAL_DESCRIPTIONS[key]["5-6"]);
+    assert.equal(contentEvalDescription(key, 6), CONTENT_EVAL_DESCRIPTIONS[key]["5-6"]);
+    assert.equal(contentEvalDescription(key, 7), CONTENT_EVAL_DESCRIPTIONS[key]["7-8"]);
+    assert.equal(contentEvalDescription(key, 8), CONTENT_EVAL_DESCRIPTIONS[key]["7-8"]);
+    assert.equal(contentEvalDescription(key, 0), "");
+    assert.equal(contentEvalDescription(key, 9), "");
+    assert.equal(contentEvalDescription(key, null), "");
+  }
+  assert.equal(contentEvalDescription("unknown", 5), "");
+});
+
+test("the descriptions follow the issue wording", () => {
+  assert.equal(CONTENT_EVAL_DESCRIPTIONS.topic["1-2"], "トピックに合うことが少し書けている");
+  assert.equal(CONTENT_EVAL_DESCRIPTIONS.topic["7-8"], "全部がトピックに合っていて、分かりやすい");
+  assert.equal(CONTENT_EVAL_DESCRIPTIONS.understandability["1-2"], "分かる単語や表現がある");
+  assert.equal(CONTENT_EVAL_DESCRIPTIONS.structure["3-4"], "「はじめ・中・おわり」のうち、2つは分かる");
+  assert.equal(
+    CONTENT_EVAL_DESCRIPTIONS.connections["7-8"],
+    "考えが自然な流れでつながっている"
+  );
+});
+
+test("contentEvalFeedback maps the four scores to their level descriptions", () => {
+  assert.deepEqual(contentEvalFeedback(SCORES), {
+    topic: CONTENT_EVAL_DESCRIPTIONS.topic["5-6"],
+    understandability: CONTENT_EVAL_DESCRIPTIONS.understandability["3-4"],
+    structure: CONTENT_EVAL_DESCRIPTIONS.structure["5-6"],
+    connections: CONTENT_EVAL_DESCRIPTIONS.connections["3-4"]
+  });
+  assert.deepEqual(contentEvalFeedback(null), {});
+  assert.deepEqual(contentEvalFeedback({ topic: 9 }), {});
+});
+
+test("contentEvalAreaScores attaches the description for the achieved level", () => {
+  const areas = contentEvalAreaScores({ scores: SCORES });
+  assert.deepEqual(areas.map((area) => area.feedback), [
+    CONTENT_EVAL_DESCRIPTIONS.topic["5-6"],
+    CONTENT_EVAL_DESCRIPTIONS.understandability["3-4"],
+    CONTENT_EVAL_DESCRIPTIONS.structure["5-6"],
+    CONTENT_EVAL_DESCRIPTIONS.connections["3-4"]
+  ]);
+  const stored = contentEvalAreaScores({
+    scores: SCORES,
+    feedback: { topic: "これからの personalised message" }
+  });
+  assert.equal(stored[0].feedback, "これからの personalised message");
+  assert.equal(stored[1].feedback, CONTENT_EVAL_DESCRIPTIONS.understandability["3-4"]);
+});
+
 test("contentEvalAreaScores returns no bars when a score is missing or unusable", () => {
   assert.deepEqual(contentEvalAreaScores({ scores: { topic: 6, structure: 5 } }), []);
   assert.deepEqual(contentEvalAreaScores({ scores: { ...SCORES, topic: 9 } }), []);
@@ -195,6 +267,9 @@ test("copy text includes the rubric without numeric scores", () => {
   assert.equal(loaded.includes("わかりやすさ: よい"), true);
   assert.equal(loaded.includes("構成: よい"), true);
   assert.equal(loaded.includes("つながり: もう少し"), true);
+  assert.equal(loaded.includes(CONTENT_EVAL_DESCRIPTIONS.topic["5-6"]), true);
+  assert.equal(loaded.includes(CONTENT_EVAL_DESCRIPTIONS.understandability["5-6"]), true);
+  assert.equal(loaded.includes(CONTENT_EVAL_DESCRIPTIONS.connections["3-4"]), true);
   assert.equal(loaded.includes("6 / 8"), false);
   assert.equal(loaded.includes("5 / 8"), false);
   assert.equal(loaded.includes("7-8"), false);
