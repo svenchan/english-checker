@@ -5,6 +5,8 @@ import {
   CONTENT_EVAL_BAND_LABELS,
   CONTENT_EVAL_CHECK_KEYS,
   CONTENT_EVAL_CHECK_LABELS,
+  contentEvalBand,
+  contentEvalOverallScore,
   contentEvalProgressMessage,
   isLegacyContentEvaluation,
   ON_TOPIC_LABELS,
@@ -124,40 +126,16 @@ function appendContentEvaluation(copyText, evaluation) {
     return appendLegacyContentEvaluation(copyText, evaluation);
   }
 
+  const overallScore = contentEvalOverallScore(evaluation);
+  if (overallScore == null) return copyText;
+
   let next = `${copyText}\n【内容】\n`;
-  if (typeof evaluation.mark === "number") {
-    const message = contentEvalProgressMessage(evaluation.mark);
-    if (message) next += `${message}\n`;
-  }
+  const message = contentEvalProgressMessage(overallScore);
+  if (message) next += `${message}\n`;
 
   for (const key of CONTENT_EVAL_CHECK_KEYS) {
-    const label = CONTENT_EVAL_BAND_LABELS[evaluation.areaBands?.[key]];
+    const label = CONTENT_EVAL_BAND_LABELS[contentEvalBand(evaluation.scores?.[key])];
     if (label) next += `${CONTENT_EVAL_CHECK_LABELS[key]}: ${label}\n`;
-  }
-
-  if (evaluation.weakArea && CONTENT_EVAL_CHECK_LABELS[evaluation.weakArea]) {
-    next += `特に伸ばしたいところ: ${CONTENT_EVAL_CHECK_LABELS[evaluation.weakArea]}\n`;
-  }
-
-  if (evaluation.good) {
-    next += `\n【よかったところ】\n`;
-    if (evaluation.good.quote) next += `「${evaluation.good.quote}」\n`;
-    if (evaluation.good.comment) next += `${evaluation.good.comment}\n`;
-  }
-
-  if (Array.isArray(evaluation.improvements) && evaluation.improvements.length > 0) {
-    next += `\n【改善ポイント】\n`;
-    for (const improvement of evaluation.improvements) {
-      next += `\n`;
-      if (improvement.check && CONTENT_EVAL_CHECK_LABELS[improvement.check]) {
-        next += `${CONTENT_EVAL_CHECK_LABELS[improvement.check]}\n`;
-      }
-      if (improvement.quote) next += `「${improvement.quote}」\n`;
-      if (improvement.comment) next += `${improvement.comment}\n`;
-      if (improvement.question) next += `考えてみよう: ${improvement.question}\n`;
-      if (improvement.before) next += `前: ${improvement.before}\n`;
-      if (improvement.after) next += `後: ${improvement.after}\n`;
-    }
   }
 
   return next;
