@@ -134,6 +134,7 @@ function appendContentEvaluation(copyText, evaluation) {
     next += message
       ? `${area.label}: ${label} - ${message}\n`
       : `${area.label}: ${label}\n`;
+    if (area.feedback) next += `  ${area.feedback}\n`;
   }
 
   return next;

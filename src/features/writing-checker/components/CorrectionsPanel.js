@@ -123,9 +123,14 @@ function BandBadge({ band }) {
   );
 }
 
-function AreaProgressBar({ label, score, band, borderClass }) {
+function AreaProgressBar({ areaKey, label, score, band, feedback, borderClass, isTestMode }) {
+  const [expanded, setExpanded] = useState(false);
   const filled = Number.isInteger(score) ? Math.max(0, Math.min(8, score)) : 0;
   const message = contentEvalProgressMessage(score);
+  const descriptionId = `content-area-feedback-${areaKey}`;
+  const toggleClass = isTestMode
+    ? "text-red-700 hover:bg-red-100"
+    : "text-sky-700 hover:bg-sky-100";
   const filledClass = filled >= 7
     ? "bg-green-500"
     : filled >= 5
@@ -148,6 +153,31 @@ function AreaProgressBar({ label, score, band, borderClass }) {
           />
         ))}
       </div>
+      {feedback ? (
+        <>
+          <div className="mt-1 flex justify-center">
+            <button
+              type="button"
+              onClick={() => setExpanded((prev) => !prev)}
+              aria-expanded={expanded}
+              aria-controls={descriptionId}
+              aria-label={expanded ? `${label}の説明をとじる` : `${label}の説明をひらく`}
+              className={`inline-flex h-6 w-8 items-center justify-center rounded-md ${toggleClass}`}
+            >
+              <Icons.ChevronDown
+                className={`h-4 w-4 transition-transform ${expanded ? "rotate-180" : ""}`}
+              />
+            </button>
+          </div>
+          <p
+            id={descriptionId}
+            hidden={!expanded}
+            className="mt-1 whitespace-pre-wrap break-words rounded bg-white/70 px-2 py-1 text-sm text-slate-800"
+          >
+            {feedback}
+          </p>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -157,7 +187,8 @@ function ContentEvaluationCard({
   topicCardClass,
   topicTitleClass,
   topicIconClass,
-  tipsBorder
+  tipsBorder,
+  isTestMode
 }) {
   const areas = contentEvalAreaScores(evaluation);
 
@@ -184,10 +215,13 @@ function ContentEvaluationCard({
         {areas.map((area) => (
           <AreaProgressBar
             key={area.key}
+            areaKey={area.key}
             label={area.label}
             score={area.score}
             band={area.band}
+            feedback={area.feedback}
             borderClass={tipsBorder}
+            isTestMode={isTestMode}
           />
         ))}
       </div>
@@ -676,6 +710,7 @@ export function CorrectionsPanel({
                 topicIconClass={topicIconClass}
                 tipsBorder={tipsBorder}
                 tipsTitle={tipsTitle}
+                isTestMode={isTestMode}
               />
             )}
             {!allowContentFetch && storedEvaluation && (
@@ -686,6 +721,7 @@ export function CorrectionsPanel({
                 topicIconClass={topicIconClass}
                 tipsBorder={tipsBorder}
                 tipsTitle={tipsTitle}
+                isTestMode={isTestMode}
               />
             )}
             {!allowContentFetch && legacyPrep && (

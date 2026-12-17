@@ -21,6 +21,32 @@ export const CONTENT_EVAL_BAND_LABELS = Object.freeze({
   "5-6": "よい",
   "7-8": "とてもよい"
 });
+export const CONTENT_EVAL_DESCRIPTIONS = Object.freeze({
+  topic: Object.freeze({
+    "1-2": "トピックに合うことが少し書けている",
+    "3-4": "一部はトピックに合っている",
+    "5-6": "ほとんどがトピックに合っている",
+    "7-8": "全部がトピックに合っていて、分かりやすい"
+  }),
+  understandability: Object.freeze({
+    "1-2": "分かる単語や表現がある",
+    "3-4": "だいたいの意味は考えれば分かるが、「だれが・何を・なぜ」が分からないところが多い",
+    "5-6": "ほとんど分かるが、「だれが・何を・なぜ」が少し分かりにくいところがある",
+    "7-8": "「だれが・何を・なぜ」がはっきり分かる"
+  }),
+  structure: Object.freeze({
+    "1-2": "「はじめ・中・おわり」のうち、1つは分かる",
+    "3-4": "「はじめ・中・おわり」のうち、2つは分かる",
+    "5-6": "「はじめ・中・おわり」があるが、弱いところがある",
+    "7-8": "「はじめ・中・おわり」がはっきりしている"
+  }),
+  connections: Object.freeze({
+    "1-2": "つながっている考えが少しある",
+    "3-4": "つながっているところもあるが、読む人が考えないと分からないところがある",
+    "5-6": "ほとんどつながっているが、足りない、または合わないつなぎ言葉が少しある",
+    "7-8": "考えが自然な流れでつながっている"
+  })
+});
 
 const ON_TOPIC_VALUES = new Set(["yes", "partially", "no"]);
 
@@ -52,7 +78,7 @@ function validateScores(source) {
     if (score == null) return null;
     scores[key] = score;
   }
-  return { scores };
+  return { scores, feedback: contentEvalFeedback(scores) };
 }
 
 function asPoints(value) {
@@ -99,6 +125,34 @@ export function contentEvalBand(score) {
 }
 
 /**
+ * The Japanese descriptor for one area's achieved level. Each pair of scores
+ * shares one descriptor. An unusable score has no descriptor.
+ */
+export function contentEvalDescription(key, score) {
+  const band = contentEvalBand(score);
+  if (!band) return "";
+  const descriptions = CONTENT_EVAL_DESCRIPTIONS[key];
+  return descriptions ? descriptions[band] || "" : "";
+}
+
+/**
+ * Build the per-area feedback field from the four area scores. The descriptor
+ * is chosen on the server, never by the model, and the field can later carry
+ * more personalised feedback without changing its shape.
+ */
+export function contentEvalFeedback(scores) {
+  if (!scores || typeof scores !== "object" || Array.isArray(scores)) return {};
+  const feedback = {};
+  for (const key of CONTENT_EVAL_CHECK_KEYS) {
+    const score = asScore(scores[key]);
+    if (score == null) continue;
+    const description = contentEvalDescription(key, score);
+    if (description) feedback[key] = description;
+  }
+  return feedback;
+}
+
+/**
  * A qualitative message for the 8-band progress bar. It intentionally contains
  * no score, so a low score still reads as room to grow.
  */
@@ -139,11 +193,17 @@ export function contentEvalAreaScores(evaluation) {
   for (const key of CONTENT_EVAL_CHECK_KEYS) {
     const score = asScore(scores[key]);
     if (score == null) return [];
+    const storedFeedback = evaluation.feedback && typeof evaluation.feedback === "object"
+      ? evaluation.feedback[key]
+      : "";
     areas.push({
       key,
       label: CONTENT_EVAL_CHECK_LABELS[key],
       score,
-      band: contentEvalBand(score)
+      band: contentEvalBand(score),
+      feedback: typeof storedFeedback === "string" && storedFeedback.trim()
+        ? storedFeedback.trim()
+        : contentEvalDescription(key, score)
     });
   }
   return areas;

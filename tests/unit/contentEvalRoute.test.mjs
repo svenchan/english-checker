@@ -9,6 +9,7 @@ import {
   tryConsumeContentEvalSession
 } from "../../src/lib/contentEvalSessionLimit.js";
 import { GROQ_SETTINGS } from "../../src/config/prompts.js";
+import { CONTENT_EVAL_DESCRIPTIONS } from "../../src/lib/contentEvaluation.js";
 import { FALLBACK_GROQ_MODEL, GROQ_SPEND_LIMIT_LOG } from "../../src/app/api/check/groqFeedback.js";
 import { countEffectiveWords } from "../../src/lib/wordCount.js";
 
@@ -260,6 +261,12 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
         understandability: 6,
         structure: 5,
         connections: 4
+      },
+      feedback: {
+        topic: CONTENT_EVAL_DESCRIPTIONS.topic["7-8"],
+        understandability: CONTENT_EVAL_DESCRIPTIONS.understandability["5-6"],
+        structure: CONTENT_EVAL_DESCRIPTIONS.structure["5-6"],
+        connections: CONTENT_EVAL_DESCRIPTIONS.connections["3-4"]
       }
     });
     assert.equal(Object.hasOwn(body.contentEvaluation, "secret"), false);
@@ -389,7 +396,13 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
     }));
     const body = await response.json();
     assert.equal(response.status, HTTP_STATUS.OK);
-    assert.deepEqual(body.contentEvaluation, stored);
+    assert.deepEqual(body.contentEvaluation.scores, stored.scores);
+    assert.deepEqual(body.contentEvaluation.feedback, {
+      topic: CONTENT_EVAL_DESCRIPTIONS.topic["5-6"],
+      understandability: CONTENT_EVAL_DESCRIPTIONS.understandability["7-8"],
+      structure: CONTENT_EVAL_DESCRIPTIONS.structure["5-6"],
+      connections: CONTENT_EVAL_DESCRIPTIONS.connections["3-4"]
+    });
     assert.equal(fetchCalls.length, 0);
     assert.equal(daily.calls, 0);
     assert.equal(db.calls.some((call) => call.text.includes("update")), false);
@@ -527,7 +540,15 @@ describe("POST /api/content-eval", { concurrency: 1 }, () => {
     assert.equal(typeof patch.value, "object");
     assert.notEqual(typeof patch, "string");
     assert.equal(patch.type, 3802);
-    assert.deepEqual(patch.value.contentEvaluation, { scores: modelPayload().scores });
+    assert.deepEqual(patch.value.contentEvaluation, {
+      scores: modelPayload().scores,
+      feedback: {
+        topic: CONTENT_EVAL_DESCRIPTIONS.topic["7-8"],
+        understandability: CONTENT_EVAL_DESCRIPTIONS.understandability["5-6"],
+        structure: CONTENT_EVAL_DESCRIPTIONS.structure["5-6"],
+        connections: CONTENT_EVAL_DESCRIPTIONS.connections["3-4"]
+      }
+    });
     assert.equal(Number.isInteger(update.values[1]), true);
     assert.equal(update.values[1] >= 0, true);
     assert.equal(update.values[2], GROQ_SETTINGS.model);
